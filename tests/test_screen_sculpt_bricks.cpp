@@ -5,6 +5,7 @@
 // going down halfway. (The quick check; the rows that are ruled on are the engine lanes' common ones.)
 #include "TestHarness.h"
 
+#include "app/DabPick.h"
 #include "core/BVH.h"
 #include "core/Primitives.h"
 #include "core/ScreenSculpt.h"
@@ -55,6 +56,8 @@ struct Case {
     Path path = Path::Straight;
     float folds = -1.0f, tilt = 0.0f, strength = 0.5f;
     bool invert = false;
+    size_t ground = 1;                 // pic.ground() takes every n-th point: the app's way (0: never called)
+    bool axis = true, smoother = true; // today's brush as the app feeds it: the view's axis, and the pick's filter (DabPick.h)
 };
 
 struct Result {
@@ -74,11 +77,12 @@ Result compare(const Case& c) {
     ours.recomputeAllNormals();
     Mesh today = ours;
     const Mesh was = ours;
-    ScreenSculpt::View v;
     const float a = glm::radians(c.tilt);
-    const glm::vec3 eye = (n * std::cos(a) + up * std::sin(a)) * 3.0f;
-    v.view = glm::lookAt(eye, glm::vec3(0.0f), side);
-    v.proj = glm::perspective(0.5f, 1.0f, 0.1f, 10.0f);
+    Camera cam; // the app's, 3 away, `side` up
+    cam.target = glm::vec3(0.0f), cam.distance = 3.0f, cam.fovY = 0.5f, cam.aspect = 1.0f;
+    cam.setOrientation(glm::quatLookAt(-(n * std::cos(a) + up * std::sin(a)), side));
+    ScreenSculpt::View v;
+    v.view = cam.view(), v.proj = cam.projection();
     v.width = v.height = kSize;
     const float px = v.proj[1][1] * 0.5f * kSize, r = kRadius * px / 3.0f;
     const auto pen = [&](const glm::vec2& at) { // (across the folds, along them)
@@ -102,10 +106,11 @@ Result compare(const Case& c) {
     ScreenSculpt::Scratch scratch;
     ScreenSculpt pic;
     CHECK(pic.begin(v, depthOf(ours, v)));
+    if (c.ground) pic.ground(ours, c.ground);
     for (size_t i = 0; i < way.size(); ++i) {
         const glm::vec2 at = pen(way[i]);
         ScreenSculpt::Dab d;
-        d.x = at.x, d.y = at.y, d.radius = r, d.strength = c.strength, d.share = 1.0f, d.invert = down[i], d.brush = c.brush;
+        d.x = at.x, d.y = at.y, d.radius = d.full = r, d.strength = c.strength, d.share = 1.0f, d.invert = down[i], d.brush = c.brush;
         pic.dab(d);
     }
     std::vector<uint32_t> points;
@@ -120,13 +125,17 @@ Result compare(const Case& c) {
     const glm::mat4 back = glm::inverse(v.view);
     glm::vec3 last{0.0f};
     bool first = true;
+    PickSmoother steady;
     for (size_t i = 0; i < way.size(); ++i) {
-        const glm::vec2 at = pen(way[i]) / float(kSize) * 2.0f - 1.0f;
-        const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(at.x / v.proj[0][0], at.y / v.proj[1][1], -1.0f, 0.0f)));
-        RayHit hit;
-        if (!todayTree.raycast(today, eye, ray, hit)) continue;
+        const glm::vec2 at = pen(way[i]);
+        DabPickFrom f;
+        f.camera = cam, f.canvas = glm::vec4(0.0f, 0.0f, float(kSize), float(kSize));
+        f.x = at.x, f.y = float(kSize) - at.y, f.radiusPx = r;
         DabParams p;
-        p.center = eye + ray * hit.t, p.viewDir = ray, p.radius = r / px * -(v.view * glm::vec4(p.center, 1.0f)).z, p.strength = c.strength, p.invert = down[i];
+        const auto cast = [&](const glm::vec3& o, const glm::vec3& d, bool culling, RayHit& h) { return todayTree.raycast(today, o, d, h, culling); };
+        if (!pickDabAgain(f, cast, c.smoother ? &steady : nullptr, p)) continue;
+        if (!c.axis) p.viewDir = glm::normalize(p.center - cam.position()); // (the pen's line of sight)
+        p.strength = c.strength, p.invert = down[i];
         p.alphaUp = glm::normalize(glm::vec3(back * glm::vec4(0, 1, 0, 0)));
         p.strokeDelta = first ? glm::vec3(0.0f) : p.center - last;
         first = false, last = p.center;
@@ -149,7 +158,7 @@ Result compare(const Case& c) {
         const auto normal = [&](const Mesh& m) { return glm::cross(m.positions[t.y] - m.positions[t.x], m.positions[t.z] - m.positions[t.x]); };
         out.turned += glm::dot(normal(was), normal(ours)) < 0.0f, out.turnedToday += glm::dot(normal(was), normal(today)) < 0.0f;
     }
-    std::printf("  %-10s %-8s %-7s %2.0f deg %3.0f: height %.3f, area %.3f, apart %.3f | turned %zu (%zu)\n", brushName(c.brush),
+    std::printf("  g%zu a%d s%d %-10s %-8s %-7s %2.0f deg %3.0f: height %.3f, area %.3f, apart %.3f | turned %zu (%zu)\n", c.ground, int(c.axis), int(c.smoother), brushName(c.brush),
                 c.path == Path::Straight ? "straight" : c.path == Path::Cross ? "cross" : "flip", c.folds < 0 ? "level" : "leaning", double(c.tilt), double(c.strength * 100.0f),
                 double(out.high), double(out.wide), double(out.apart), out.turned, out.turnedToday);
     std::fflush(stdout);
@@ -169,12 +178,14 @@ TEST(screen_rules_clay_block_and_layer_are_the_brush_on_the_mesh) {
     for (const BrushType brush : {BrushType::ClayBlock, BrushType::Layer})
         for (const float folds : {-1.0f, 0.05f})
             for (const float tilt : {0.0f, 45.0f})
-                for (const float strength : {0.5f, 1.0f}) likeToday(compare({.brush = brush, .folds = folds, .tilt = tilt, .strength = strength}));
+                for (const float strength : {0.5f, 1.0f})
+                    for (const size_t each : {size_t(1), size_t(8)}) likeToday(compare({.brush = brush, .folds = folds, .tilt = tilt, .strength = strength, .ground = each}));
 }
 
 // Layer keeps each point's first direction and only grows: also where the stroke crosses itself, and where Alt goes down on the way.
 TEST(screen_rules_layer_crossing_and_flipped_is_the_brush_on_the_mesh) {
     for (const Path path : {Path::Cross, Path::Flip})
         for (const float folds : {-1.0f, 0.05f})
-            for (const float tilt : {0.0f, 45.0f}) likeToday(compare({.path = path, .folds = folds, .tilt = tilt}));
+            for (const float tilt : {0.0f, 45.0f})
+                for (const size_t each : {size_t(1), size_t(8)}) likeToday(compare({.path = path, .folds = folds, .tilt = tilt, .ground = each}));
 }
