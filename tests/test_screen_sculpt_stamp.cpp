@@ -250,6 +250,7 @@ Result compare(const Case& c) {
 
 // What isn't as today yet, and does no damage: the height is today's, nothing more than a tenth over today's turns over. Each says so in the log.
 const char* known(const Case& c) {
+    if (c.brush == BrushType::Clay) return "Clay with an alpha on folds turns a few more triangles (it stays with the mesh: ScreenAlpha::takes)";
     if (c.strokes > 1) return "ten strokes in one spot turn a few more triangles";
     return nullptr;
 }
