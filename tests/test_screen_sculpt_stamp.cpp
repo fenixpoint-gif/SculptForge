@@ -1,0 +1,239 @@
+// SculptForge - open source digital sculpting
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Strokes on the picture (core/ScreenSculpt.h) with an alpha, a Stencil or Roll, against the same strokes with the brush on the mesh: the same dabs
+// at the same places, so the pattern must lie where it lies today and stand as high.
+#include "TestHarness.h"
+
+#include "core/BVH.h"
+#include "core/BrushAlpha.h"
+#include "core/Primitives.h"
+#include "core/RollStroke.h"
+#include "core/ScreenSculpt.h"
+#include "core/Sculpt.h"
+#include "core/Stencil.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <cmath>
+#include <cstdio>
+
+using namespace sf;
+
+namespace {
+
+constexpr int kSize = 512;
+constexpr float kRadius = 0.2f;
+constexpr float kLevel = -1.0f, kRim = -2.0f; // (Case::folds)
+
+std::vector<float> depthOf(const Mesh& m, const ScreenSculpt::View& v) { // every triangle, by hand
+    std::vector<float> depth(size_t(kSize) * kSize, 1.0f);
+    const glm::mat4 vp = v.proj * v.view;
+    for (const glm::uvec3& t : m.triangles) {
+        glm::vec3 q[3];
+        for (int k = 0; k < 3; ++k) {
+            const glm::vec4 c = vp * glm::vec4(m.positions[t[k]], 1.0f);
+            q[k] = glm::vec3((c.x / c.w * 0.5f + 0.5f) * kSize, (c.y / c.w * 0.5f + 0.5f) * kSize, c.z / c.w * 0.5f + 0.5f);
+        }
+        const float area = (q[1].x - q[0].x) * (q[2].y - q[0].y) - (q[1].y - q[0].y) * (q[2].x - q[0].x);
+        if (std::abs(area) < 1e-9f) continue;
+        const int x0 = std::max(0, int(std::floor(std::min({q[0].x, q[1].x, q[2].x})))), x1 = std::min(kSize - 1, int(std::max({q[0].x, q[1].x, q[2].x})));
+        const int y0 = std::max(0, int(std::floor(std::min({q[0].y, q[1].y, q[2].y})))), y1 = std::min(kSize - 1, int(std::max({q[0].y, q[1].y, q[2].y})));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const float px = float(x) + 0.5f, py = float(y) + 0.5f;
+                const float u = ((q[1].x - px) * (q[2].y - py) - (q[1].y - py) * (q[2].x - px)) / area, w = ((q[2].x - px) * (q[0].y - py) - (q[2].y - py) * (q[0].x - px)) / area;
+                if (u < 0.0f || w < 0.0f || u + w > 1.0f) continue;
+                float& d = depth[size_t(y) * kSize + size_t(x)];
+                d = std::min(d, u * q[0].z + w * q[1].z + (1.0f - u - w) * q[2].z);
+            }
+    }
+    return depth;
+}
+
+// Alike from no side, so a pattern turned or mirrored doesn't pass: a tall bar to the left, a short one at the top, a faint ramp.
+Image pattern() {
+    Image img;
+    img.width = img.height = 128;
+    img.rgba.resize(size_t(img.width) * size_t(img.height) * 4, 255);
+    const auto soft = [](float d) { return std::clamp(0.5f - d * 12.0f, 0.0f, 1.0f); };
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const float u = (float(x) + 0.5f) / 64.0f - 1.0f, v = 1.0f - (float(y) + 0.5f) / 64.0f;
+            const float bar = soft(std::max(std::abs(u + 0.45f) - 0.15f, std::abs(v) - 0.8f)), top = soft(std::max(std::abs(u - 0.1f) - 0.5f, std::abs(v - 0.65f) - 0.15f));
+            const uint8_t g = uint8_t(255.0f * std::max({bar, top, 0.15f * (u + 1.0f)}));
+            for (int k = 0; k < 3; ++k) img.rgba[(size_t(y) * 128 + size_t(x)) * 4 + size_t(k)] = g;
+        }
+    return img;
+}
+
+enum class Kind { Alpha, Stencil, Both, Roll };
+
+struct Case {
+    Kind kind = Kind::Alpha;
+    float folds = kLevel;
+    float tilt = 0.0f; // degrees between the view and the ground
+    float strength = 0.5f;
+    int strokes = 1;
+    BrushType brush = BrushType::Standard;
+    bool invert = false;
+};
+
+// One dab as today's brush takes it (App::dabAt): where on the picture, how it is turned, and what shapes its falloff.
+struct Stamp {
+    glm::vec2 at{0.0f}; // pixels, y up
+    float angle = 0.0f; // the alpha's top, counter-clockwise from the top of the screen
+    float focal = 0.0f, width = 1.0f;
+    const BrushAlpha* alpha = nullptr;
+    const Stencil* stencil = nullptr;
+};
+
+// The one place where a dab on the picture is given its stamp. (ScreenSculpt::Dab can't carry one yet: it lays the round brush, and every row is red.)
+void give(ScreenSculpt::Dab& d, const Stamp& s) { d.focal = s.focal; }
+
+struct Result {
+    float high = 0, wide = 0, apart = 0;
+    size_t turned = 0, turnedToday = 0;
+};
+
+Result compare(const Case& c) {
+    Mesh ours = makePlane(600, 2.0f);
+    const glm::vec3 n = ours.normals[0], up = std::abs(n.y) > 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0), side = glm::normalize(glm::cross(up, n));
+    for (glm::vec3& p : ours.positions) {
+        if (c.folds == kRim) {
+            const float bend = std::tanh(glm::dot(p, up) * 10.0f);
+            p += -up * (0.25f * bend) - n * (0.4f * kRadius * bend);
+        } else if (c.folds >= 0.0f) {
+            const float a = glm::dot(p, side), fold = std::sin(a * 28.0f + 0.6f * std::sin(glm::dot(p, up) * 5.0f));
+            p += n * (0.05f * fold) + side * (c.folds * std::cos(a * 28.0f) * fold);
+        }
+    }
+    ours.recomputeAllNormals();
+    const Mesh was = ours;
+    Mesh today = ours;
+    ScreenSculpt::View v;
+    const float tilt = glm::radians(c.tilt);
+    const glm::vec3 eye = (n * std::cos(tilt) + up * std::sin(tilt)) * 3.0f;
+    v.view = glm::lookAt(eye, glm::vec3(0.0f), side);
+    v.proj = glm::perspective(0.5f, 1.0f, 0.1f, 10.0f);
+    v.width = v.height = kSize;
+    const float px = v.proj[1][1] * 0.5f * kSize, r = kRadius * px / 3.0f; // pixels per unit at distance 1; the brush
+    const glm::mat4 back = glm::inverse(v.view);
+
+    const BrushAlpha alpha = BrushAlpha::fromImage(pattern(), "pattern");
+    Stencil stencil;
+    stencil.set(pattern(), "pattern", "");
+    stencil.size = 0.5f, stencil.angle = 0.3f;
+    std::vector<Stamp> stamps;
+    const auto pen = [&](float t) { // from t = 0 to 1, across the folds, not along an axis of the picture
+        const glm::vec4 q = v.proj * v.view * glm::vec4(side * (0.6f * t - 0.3f) + up * (0.1f * t - 0.03f), 1.0f);
+        return (glm::vec2(q) / q.w * 0.5f + 0.5f) * float(kSize);
+    };
+    const glm::vec2 from = pen(0.0f), to = pen(1.0f), way = to - from;
+    if (c.kind == Kind::Roll) { // (window pixels go down)
+        RollTiler tiler;
+        std::vector<PathDab> tiles;
+        const float tile = rollTilePx(r), len = glm::length(way);
+        tiler.begin(from.x, -from.y, 1.0f);
+        for (float at = tile; at <= len; at += tile) {
+            PathDab d;
+            d.x = from.x + way.x * at / len, d.y = -(from.y + way.y * at / len), d.pressure = 0.6f;
+            tiler.mark(d, tiles);
+        }
+        tiler.end(to.x, -to.y, 0.6f, tile, tiles);
+        for (const PathDab& d : tiles) stamps.push_back({{d.x, -d.y}, d.rollAngle, -1.0f, rollWidthFor(d.pressure), &alpha, nullptr});
+    } else {
+        const int count = int(glm::length(way) / (0.15f * r)); // (whole dabs, as far apart as the brush lays them)
+        for (int k = 0; k <= count; ++k)
+            stamps.push_back({from + way * (float(k) / float(count)), 0.5f, 0.0f, 1.0f, c.kind == Kind::Stencil ? nullptr : &alpha, c.kind == Kind::Alpha ? nullptr : &stencil});
+    }
+    CHECK(!stamps.empty());
+
+    BVH ourTree, todayTree;
+    ourTree.build(ours), todayTree.build(today);
+    Sculptor our, by;
+    ScreenSculpt::Scratch scratch;
+    for (int stroke = 0; stroke < c.strokes; ++stroke) {
+        ScreenSculpt pic; // (a fresh picture for each, as in the app)
+        CHECK(pic.begin(v, depthOf(ours, v)));
+        CHECK(by.beginStroke(today, "Sculpt"));
+        for (const Stamp& s : stamps) {
+            ScreenSculpt::Dab d;
+            d.x = s.at.x, d.y = s.at.y, d.radius = r, d.strength = c.strength, d.brush = c.brush, d.invert = c.invert;
+            give(d, s);
+            pic.dab(d);
+
+            const glm::vec2 ndc = s.at / float(kSize) * 2.0f - 1.0f;
+            const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(ndc.x / v.proj[0][0], ndc.y / v.proj[1][1], -1.0f, 0.0f)));
+            RayHit hit;
+            if (!todayTree.raycast(today, eye, ray, hit)) continue;
+            DabParams p;
+            p.center = eye + ray * hit.t, p.viewDir = ray, p.radius = r / px * -(v.view * glm::vec4(p.center, 1.0f)).z, p.strength = c.strength, p.invert = c.invert;
+            p.alpha = s.alpha, p.focal = s.focal, p.alphaWidth = s.width;
+            p.alphaUp = glm::vec3(back * glm::vec4(-std::sin(s.angle), std::cos(s.angle), 0.0f, 0.0f));
+            p.stencil.stencil = s.stencil, p.stencil.viewProj = v.proj * v.view;
+            by.dab(today, todayTree, c.brush, p, Symmetry{false, false, false});
+        }
+        by.endStroke();
+        std::vector<uint32_t> points;
+        std::vector<glm::vec3> moves;
+        pic.lay(ours, scratch, points, moves);
+        CHECK(pic.beyond() == 0);
+        CHECK(our.beginStroke(ours, "Sculpt"));
+        our.moveVertices(ours, ourTree, points, moves);
+        our.endStroke();
+    }
+
+    Result out;
+    float top = 0.0f, topToday = 0.0f, area = 0.0f, areaToday = 0.0f;
+    const auto height = [&](const Mesh& m, size_t i) { return glm::dot(m.positions[i] - was.positions[i], n) * (c.invert ? -1.0f : 1.0f); };
+    for (size_t i = 0; i < was.positions.size(); ++i) top = std::max(top, height(ours, i)), topToday = std::max(topToday, height(today, i));
+    CHECK(topToday > 0.01f * kRadius);
+    for (size_t i = 0; i < was.positions.size(); ++i) {
+        area += height(ours, i) > 0.1f * topToday, areaToday += height(today, i) > 0.1f * topToday;
+        out.apart = std::max(out.apart, glm::distance(ours.positions[i], today.positions[i]) / topToday);
+    }
+    out.high = top / topToday, out.wide = area / std::max(areaToday, 1.0f);
+    for (const glm::uvec3& t : was.triangles) {
+        const auto normal = [&](const Mesh& m) { return glm::cross(m.positions[t.y] - m.positions[t.x], m.positions[t.z] - m.positions[t.x]); };
+        const glm::vec3 before = normal(was);
+        out.turned += glm::dot(before, normal(ours)) < 0.0f, out.turnedToday += glm::dot(before, normal(today)) < 0.0f;
+    }
+    static const char* const kKinds[] = {"alpha", "stencil", "both", "roll"};
+    std::printf("  %-8s %-7s %-6s %2.0f deg %s %3.0f %2d strokes: height %.3f, area %.3f, apart %.3f | turned %zu (%zu) | %.3f radii\n", brushName(c.brush), kKinds[int(c.kind)],
+                c.folds == kRim ? "rim" : c.folds < 0.0f ? "level" : "folds", double(c.tilt), c.invert ? "carved" : "raised", double(c.strength * 100.0f), c.strokes, double(out.high), double(out.wide),
+                double(out.apart), out.turned, out.turnedToday, double(topToday / kRadius));
+    std::fflush(stdout);
+    return out;
+}
+
+void sameAsToday(const Case& c) {
+    const Result r = compare(c);
+    CHECK(std::abs(r.high - 1.0f) < 0.08f);
+    CHECK(std::abs(r.wide - 1.0f) < 0.08f);
+    if (c.strokes == 1) CHECK(r.apart < 0.15f);
+    CHECK(r.turned <= r.turnedToday);
+}
+
+void rows(Kind kind) {
+    struct Ground { float folds, tilt; };
+    for (const Ground g : {Ground{kLevel, 0.0f}, Ground{kLevel, 45.0f}, Ground{0.05f, 0.0f}, Ground{kRim, 0.0f}}) {
+        for (const float strength : {0.25f, 0.5f, 1.0f}) sameAsToday({.kind = kind, .folds = g.folds, .tilt = g.tilt, .strength = strength});
+        sameAsToday({.kind = kind, .folds = g.folds, .tilt = g.tilt, .strokes = 10});
+    }
+    sameAsToday({.kind = kind, .folds = 0.05f, .tilt = 45.0f, .invert = true});
+}
+
+} // namespace
+
+TEST(screen_sculpt_an_alpha_is_the_brush_on_the_mesh) { rows(Kind::Alpha); }
+
+TEST(screen_sculpt_a_stencil_is_the_brush_on_the_mesh) { rows(Kind::Stencil); }
+
+TEST(screen_sculpt_roll_is_the_brush_on_the_mesh) { rows(Kind::Roll); }
+
+// Any brush takes a stamp, and an alpha and a Stencil at once multiply.
+TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
+    for (const BrushType brush : {BrushType::Clay, BrushType::Flatten, BrushType::Crease}) sameAsToday({.kind = Kind::Alpha, .folds = 0.05f, .brush = brush});
+    sameAsToday({.kind = Kind::Both});
+}
