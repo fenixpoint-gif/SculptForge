@@ -63,6 +63,7 @@ struct Case {
 struct Result {
     Mesh ours;
     float high = 0, wide = 0, apart = 0;
+    float farthest = 0; // the longest move one dab gave one point, of that dab's reach
     size_t turned = 0, turnedToday = 0, touched = 0;
 };
 
@@ -144,6 +145,18 @@ Result compare(const Case& c) {
     by.endStroke();
 
     Result out;
+    { // the same dabs over every point once more, to see how far each one moves it
+        std::vector<glm::vec3> at = was.positions;
+        std::vector<float> note(at.size(), 0.0f);
+        for (const ScreenSculpt::OnMesh& one : pic.onMesh(nullptr, nullptr))
+            for (uint32_t i = 0; i < at.size(); ++i) {
+                ScreenSculpt::Point p{at[i], was.positions[i], was.normals[i], 1.0f, i, note[i]};
+                glm::vec3 by(0.0f);
+                if (!one.offset(p, by)) continue;
+                out.farthest = std::max(out.farthest, glm::length(by) / one.reach());
+                at[i] += by, note[i] = p.note;
+            }
+    }
     float top = 0.0f, topToday = 0.0f, area = 0.0f, areaToday = 0.0f;
     for (uint32_t i = 0; i < was.positions.size(); ++i)
         top = std::max(top, std::abs(glm::dot(ours.positions[i] - was.positions[i], n))), topToday = std::max(topToday, std::abs(glm::dot(today.positions[i] - was.positions[i], n)));
@@ -170,6 +183,7 @@ void likeToday(const Result& r) {
     CHECK(std::abs(r.high - 1.0f) < 0.08f);
     CHECK(std::abs(r.wide - 1.0f) < 0.08f);
     CHECK(r.turned <= r.turnedToday + r.touched / 10000);
+    CHECK(r.farthest <= 1.0f);
 }
 
 } // namespace
@@ -188,4 +202,17 @@ TEST(screen_rules_layer_crossing_and_flipped_is_the_brush_on_the_mesh) {
         for (const float folds : {-1.0f, 0.05f})
             for (const float tilt : {0.0f, 45.0f})
                 for (const size_t each : {size_t(1), size_t(8)}) likeToday(compare({.path = path, .folds = folds, .tilt = tilt, .ground = each}));
+}
+
+// The pen's ray on the picture takes it that no dab moves a point farther than the dab reaches: Intensity 100, both signs.
+TEST(screen_rules_clay_block_and_layer_move_no_point_farther_than_they_reach) {
+    for (const BrushType brush : {BrushType::ClayBlock, BrushType::Layer})
+        for (const Path path : {Path::Straight, Path::Cross, Path::Flip})
+            for (const float folds : {-1.0f, 0.05f})
+                for (const bool invert : {false, true}) {
+                    const Result r = compare({.brush = brush, .path = path, .folds = folds, .strength = 1.0f, .invert = invert});
+                    std::printf("    farthest move of a dab: %.3f of its reach\n", double(r.farthest));
+                    CHECK(r.farthest > 0.0f);
+                    CHECK(r.farthest <= 1.0f);
+                }
 }
