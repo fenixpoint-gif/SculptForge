@@ -23,7 +23,6 @@ struct RecipeRule final : ScreenSculpt::Rule {
         exponent = 1.0f + r.tipSharpness * 5.0f;
         if (r.pattern != BrushRecipe::Pattern::None && r.patternAmount > 0.0f)
             pattern = microPatternTexture(int(r.pattern), r.patternScale, r.patternAmount, 1.0f, SymCopy{});
-        normals = r.direction == BrushRecipe::Direction::Inflate;
     }
 
     // The tip's weight at a place: shape and pattern (dabRecipeSingle's weights_).
@@ -56,8 +55,7 @@ struct RecipeRule final : ScreenSculpt::Rule {
         const float w = weightAt(k, p.x);
         if (!(w > 0.0f)) return glm::vec3(0.0f);
         glm::vec3 dir = k.areaNormal;
-        if (recipe.direction == BrushRecipe::Direction::Inflate) dir = p.normal;
-        else if (recipe.direction == BrushRecipe::Direction::View) dir = -k.viewDir;
+        if (recipe.direction == BrushRecipe::Direction::View) dir = -k.viewDir;
         else if (recipe.direction == BrushRecipe::Direction::Stroke) dir = k.strokeDir;
         glm::vec3 by = dir * (k.sign * recipe.depth * 0.12f * k.r * k.s * w * d.share);
 
@@ -88,7 +86,7 @@ struct RecipeRule final : ScreenSculpt::Rule {
 
 std::shared_ptr<const ScreenSculpt::Rule> screenRecipeRule(const BrushRecipe& r) {
     if (r.pinch != 0.0f || r.drag > 0.0f || r.smooth > 0.0f || !r.alpha.empty() || r.cavityMask != 0.0f || r.planeLock || r.crispEdge ||
-        r.connectedOnly || r.viewFalloff)
+        r.connectedOnly || r.viewFalloff || r.direction == BrushRecipe::Direction::Inflate)
         return nullptr;
     return std::make_shared<const RecipeRule>(r);
 }

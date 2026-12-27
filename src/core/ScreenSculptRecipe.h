@@ -12,7 +12,7 @@
 namespace sf {
 
 // The rule to put on every dab of a stroke (Dab::rule). Null: the recipe needs something this does not do yet (pinch, drag or smooth,
-// an alpha, a cavity mask, a locked or crisp plane, the Connected or View falloff options): that stroke stays with the brush on the mesh.
+// Inflate, an alpha, a cavity mask, a locked or crisp plane, the Connected or View falloff options): that stroke stays with the brush on the mesh.
 std::shared_ptr<const ScreenSculpt::Rule> screenRecipeRule(const BrushRecipe& recipe);
 
 } // namespace sf

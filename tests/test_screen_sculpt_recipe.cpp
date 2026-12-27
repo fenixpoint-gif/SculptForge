@@ -107,16 +107,16 @@ void cells(const char* name, float folds) {
 
 } // namespace
 
-// Stone Carve: depth with a pattern. Bead Chain: along each point's normal, front faces only.
+// Stone Carve: depth with a pattern.
 TEST(screen_sculpt_recipe_depth_and_pattern_as_on_the_mesh) {
     cells("Stone Carve", 0.0f);
     cells("Stone Carve", 0.03f);
 }
-TEST(screen_sculpt_recipe_inflate_as_on_the_mesh) { cells("Bead Chain", 0.0f); }
 // A plane needs ground that isn't flat to do anything.
 TEST(screen_sculpt_recipe_scrape_as_on_the_mesh) { cells("Plane Cutter", 0.03f); }
 
 TEST(screen_sculpt_recipe_refuses_what_it_cannot_do) {
     for (const BrushRecipe& r : builtinBrushRecipes())
-        if (r.smooth > 0.0f || r.pinch != 0.0f || r.drag > 0.0f || !r.alpha.empty()) CHECK(screenRecipeRule(r) == nullptr);
+        if (r.smooth > 0.0f || r.pinch != 0.0f || r.drag > 0.0f || !r.alpha.empty() || r.direction == BrushRecipe::Direction::Inflate)
+            CHECK(screenRecipeRule(r) == nullptr);
 }
