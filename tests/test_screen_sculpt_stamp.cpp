@@ -9,6 +9,7 @@
 #include "core/BrushAlpha.h"
 #include "core/Primitives.h"
 #include "core/RollStroke.h"
+#include "core/ScreenAlpha.h"
 #include "core/ScreenSculpt.h"
 #include "core/Sculpt.h"
 #include "core/Stencil.h"
@@ -77,6 +78,7 @@ struct Case {
     int strokes = 1;
     BrushType brush = BrushType::Standard;
     bool invert = false;
+    bool plain = false; // (the control: the picture's dabs left round)
 };
 
 // One dab as today's brush takes it (App::dabAt): where on the picture, how it is turned, and what shapes its falloff.
@@ -84,12 +86,11 @@ struct Stamp {
     glm::vec2 at{0.0f}; // pixels, y up
     float angle = 0.0f; // the alpha's top, counter-clockwise from the top of the screen
     float focal = 0.0f, width = 1.0f;
-    const BrushAlpha* alpha = nullptr;
-    const Stencil* stencil = nullptr;
+    std::shared_ptr<const BrushAlpha> alpha;
+    std::shared_ptr<const Stencil> stencil;
 };
 
-// The one place where a dab on the picture is given its stamp. (ScreenSculpt::Dab can't carry one yet: it lays the round brush, and every row is red.)
-void give(ScreenSculpt::Dab& d, const Stamp& s) { d.focal = s.focal; }
+glm::vec3 topOf(const glm::mat4& back, float angle) { return glm::vec3(back * glm::vec4(-std::sin(angle), std::cos(angle), 0.0f, 0.0f)); }
 
 struct Result {
     float high = 0, wide = 0, apart = 0;
@@ -120,10 +121,10 @@ Result compare(const Case& c) {
     const float px = v.proj[1][1] * 0.5f * kSize, r = kRadius * px / 3.0f; // pixels per unit at distance 1; the brush
     const glm::mat4 back = glm::inverse(v.view);
 
-    const BrushAlpha alpha = BrushAlpha::fromImage(pattern(), "pattern");
-    Stencil stencil;
-    stencil.set(pattern(), "pattern", "");
-    stencil.size = 0.5f, stencil.angle = 0.3f;
+    const auto alpha = std::make_shared<const BrushAlpha>(BrushAlpha::fromImage(pattern(), "pattern"));
+    const auto stencil = std::make_shared<Stencil>();
+    stencil->set(pattern(), "pattern", "");
+    stencil->size = 0.5f, stencil->angle = 0.3f;
     std::vector<Stamp> stamps;
     const auto pen = [&](float t) { // from t = 0 to 1, across the folds, not along an axis of the picture
         const glm::vec4 q = v.proj * v.view * glm::vec4(side * (0.6f * t - 0.3f) + up * (0.1f * t - 0.03f), 1.0f);
@@ -141,11 +142,11 @@ Result compare(const Case& c) {
             tiler.mark(d, tiles);
         }
         tiler.end(to.x, -to.y, 0.6f, tile, tiles);
-        for (const PathDab& d : tiles) stamps.push_back({{d.x, -d.y}, d.rollAngle, -1.0f, rollWidthFor(d.pressure), &alpha, nullptr});
+        for (const PathDab& d : tiles) stamps.push_back({{d.x, -d.y}, d.rollAngle, -1.0f, rollWidthFor(d.pressure), alpha, nullptr});
     } else {
         const int count = int(glm::length(way) / (0.15f * r)); // (whole dabs, as far apart as the brush lays them)
         for (int k = 0; k <= count; ++k)
-            stamps.push_back({from + way * (float(k) / float(count)), 0.5f, 0.0f, 1.0f, c.kind == Kind::Stencil ? nullptr : &alpha, c.kind == Kind::Alpha ? nullptr : &stencil});
+            stamps.push_back({from + way * (float(k) / float(count)), 0.5f, 0.0f, 1.0f, c.kind == Kind::Stencil ? nullptr : alpha, c.kind == Kind::Alpha ? nullptr : stencil});
     }
     CHECK(!stamps.empty());
 
@@ -160,7 +161,8 @@ Result compare(const Case& c) {
         for (const Stamp& s : stamps) {
             ScreenSculpt::Dab d;
             d.x = s.at.x, d.y = s.at.y, d.radius = r, d.strength = c.strength, d.brush = c.brush, d.invert = c.invert;
-            give(d, s);
+            d.focal = s.focal;
+            if (!c.plain) shapeDab(d, {s.alpha, topOf(back, s.angle), s.width, s.stencil, v.proj * v.view, 1.0f}, float(kSize));
             pic.dab(d);
 
             const glm::vec2 ndc = s.at / float(kSize) * 2.0f - 1.0f;
@@ -169,9 +171,9 @@ Result compare(const Case& c) {
             if (!todayTree.raycast(today, eye, ray, hit)) continue;
             DabParams p;
             p.center = eye + ray * hit.t, p.viewDir = ray, p.radius = r / px * -(v.view * glm::vec4(p.center, 1.0f)).z, p.strength = c.strength, p.invert = c.invert;
-            p.alpha = s.alpha, p.focal = s.focal, p.alphaWidth = s.width;
-            p.alphaUp = glm::vec3(back * glm::vec4(-std::sin(s.angle), std::cos(s.angle), 0.0f, 0.0f));
-            p.stencil.stencil = s.stencil, p.stencil.viewProj = v.proj * v.view;
+            p.alpha = s.alpha.get(), p.focal = s.focal, p.alphaWidth = s.width;
+            p.alphaUp = topOf(back, s.angle);
+            p.stencil.stencil = s.stencil.get(), p.stencil.viewProj = v.proj * v.view;
             by.dab(today, todayTree, c.brush, p, Symmetry{false, false, false});
         }
         by.endStroke();
@@ -236,4 +238,9 @@ TEST(screen_sculpt_roll_is_the_brush_on_the_mesh) { rows(Kind::Roll); }
 TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
     for (const BrushType brush : {BrushType::Clay, BrushType::Flatten, BrushType::Crease}) sameAsToday({.kind = Kind::Alpha, .folds = 0.05f, .brush = brush});
     sameAsToday({.kind = Kind::Both});
+}
+
+// The ruler says no: the same strokes laid round are far from today's.
+TEST(screen_sculpt_a_stamp_left_out_shows) {
+    for (const Kind kind : {Kind::Alpha, Kind::Stencil, Kind::Roll}) CHECK(compare({.kind = kind, .plain = true}).apart > 0.3f);
 }

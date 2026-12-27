@@ -4169,6 +4169,7 @@ void App::dabAt(float x, float y, float pressure, bool stamp, bool roll, float r
     std::vector<uint8_t>* hitProbe = dabView_ ? dabView_->hitProbe : strokeProbe_ ? strokeHitProbe_ : nullptr;
     if (hitProbe) hitProbe->push_back(1); // (0 below when the dab finds no surface)
     if (screenFirst_ == ScreenFirst::Painting) {
+        pictureTile_ = roll, pictureTileAngle_ = rollAngle;
         if (!screenFirstDab(x, y, pressure) && hitProbe) hitProbe->back() = 0;
         return;
     }
@@ -4343,12 +4344,7 @@ void App::flushGrab() {
 
 void App::endStroke() {
     flushGrab(); // (Move: the last samples' move)
-    if (rollTiler_.active()) { // Roll: the last tile, when half a tile or more is left (or the only one: a click)
-        rollScratch_.clear();
-        rollTiler_.end(lastX_, lastY_, lastStrokePressure_, rollTilePx(radiusPx_), rollScratch_);
-        for (const PathDab& d : rollScratch_) queueDab(d);
-        rollScratch_.clear();
-    }
+    rollLastTile();
     rollStroke_ = false;
     if (screenFirst_ != ScreenFirst::Off || !pictureStrokes_.empty())
         if (screenFirstFlush()) return; // (strokes on the picture: all on the mesh, each its undo step)

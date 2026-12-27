@@ -693,6 +693,15 @@ private:
     void screenFirstBegin();
     bool screenFirstReady(bool last); // false: the dabs wait for the next frame's picture (`last`: they can't)
     bool screenFirstDab(float x, float y, float pressure);
+    // Its alpha, Stencil and Roll (ScreenFirstAlpha.cpp).
+    bool screenFirstShaped() const; // this stroke has one of them
+    void screenFirstTakeAlpha();
+    void screenFirstShape(ScreenSculpt::Dab& d, std::shared_ptr<const BrushAlpha> alpha, float angle, float width);
+    void screenFirstStamp(ScreenSculpt::Dab& d, glm::vec2 path, float pressure, float turn);
+    void rollLastTile(); // the pen lifts
+    std::shared_ptr<const Stencil> pictureStencil_;
+    bool pictureTile_ = false; // the dab being placed is a tile of Roll, turned by this
+    float pictureTileAngle_ = 0.0f;
     void screenFirstShow(); // this frame's dabs to the view
     // A stroke whose pen has lifted waits here for the solver thread, which lays them on the mesh one after the other, each its own
     // undo step. The picture has them all; the next stroke goes on from it (screenFirstPress), and never waits for the mesh.

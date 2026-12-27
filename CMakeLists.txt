@@ -165,6 +165,7 @@ add_library(sculptforge_core STATIC
   src/core/StrokeSynth.cpp
   src/core/ModifierBrush.cpp
   src/core/SculptBatch.cpp
+  src/core/ScreenAlpha.cpp
   src/core/ScreenSculpt.cpp
   src/core/ScreenSculptLay.cpp
   src/core/ScreenSculptWait.cpp
@@ -937,6 +938,7 @@ if(SCULPTFORGE_BUILD_APP)
     src/app/RadialMenu.cpp
     src/app/StrokePopup.cpp
     src/app/ScreenFirst.cpp
+    src/app/ScreenFirstAlpha.cpp
     src/render/GL.cpp
     src/render/ScreenStroke.cpp
     src/render/Occlusion.cpp
