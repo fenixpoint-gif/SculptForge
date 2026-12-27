@@ -115,7 +115,7 @@ Result compare(const Case& c) {
     }
     ours.recomputeAllNormals();
     const Mesh was = ours;
-    Mesh today = ours, beside = ours;
+    Mesh today = ours;
     ScreenSculpt::View v;
     const float tilt = glm::radians(c.tilt);
     const glm::vec3 eye = (n * std::cos(tilt) + up * std::sin(tilt)) * 3.0f;
@@ -154,11 +154,21 @@ Result compare(const Case& c) {
     }
     CHECK(!stamps.empty());
 
-    // Beside: half a pixel, as far as a place on the picture is known; ten strokes 0.4 of a step along the stroke (Roll has no steps).
+    // Beside, to either side: half a pixel, as far as a place on the picture is known (a dab at the edge of a fold touches the one before or the one
+    // behind); ten strokes 0.4 of a step along the stroke (Roll has no steps).
     const glm::vec2 over = c.strokes == 1 || c.kind == Kind::Roll ? glm::vec2(0.35f) : way / glm::length(way) * (0.4f * 0.15f * r);
-    BVH ourTree, todayTree, besideTree;
-    ourTree.build(ours), todayTree.build(today), besideTree.build(beside);
-    Sculptor our, by, byBeside;
+    struct Beside {
+        Mesh mesh;
+        BVH tree;
+        Sculptor by;
+        PickSmoother steady;
+        glm::vec2 over{0.0f};
+    };
+    std::array<Beside, 2> besides;
+    BVH ourTree, todayTree;
+    ourTree.build(ours), todayTree.build(today);
+    for (Beside& b : besides) b.mesh = was, b.tree.build(b.mesh), b.over = &b == &besides[0] ? over : -over;
+    Sculptor our, by;
     const auto onMesh = [&](Mesh& m, BVH& tree, Sculptor& sc, PickSmoother& steady, const Stamp& s, glm::vec2 at) {
         const glm::vec2 ndc = at / float(kSize) * 2.0f - 1.0f;
         const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(ndc.x / v.proj[0][0], ndc.y / v.proj[1][1], -1.0f, 0.0f)));
@@ -177,17 +187,22 @@ Result compare(const Case& c) {
         CHECK(pic.begin(v, depthOf(ours, v)));
         pic.ground(ours, 1); // (each dab its plane from the mesh, as in the app)
         CHECK(by.beginStroke(today, "Sculpt"));
-        CHECK(byBeside.beginStroke(beside, "Sculpt"));
-        PickSmoother steady, steadyBeside; // (as the app has it)
+        for (Beside& b : besides) {
+            CHECK(b.by.beginStroke(b.mesh, "Sculpt"));
+            b.steady = {};
+        }
+        PickSmoother steady; // (as the app has it)
         for (const Stamp& s : stamps) {
             ScreenSculpt::Dab d;
             d.x = s.at.x, d.y = s.at.y, d.radius = r, d.strength = c.strength, d.brush = c.brush, d.invert = c.invert;
             d.focal = s.focal;
             if (!c.plain && c.kind != Kind::Round) shapeDab(d, {s.alpha, topOf(back, s.angle), s.width, s.stencil, v.proj * v.view, 1.0f}, float(kSize));
             pic.dab(d);
-            onMesh(today, todayTree, by, steady, s, s.at), onMesh(beside, besideTree, byBeside, steadyBeside, s, s.at + over);
+            onMesh(today, todayTree, by, steady, s, s.at);
+            for (Beside& b : besides) onMesh(b.mesh, b.tree, b.by, b.steady, s, s.at + b.over);
         }
-        by.endStroke(), byBeside.endStroke();
+        by.endStroke();
+        for (Beside& b : besides) b.by.endStroke();
         std::vector<uint32_t> points;
         std::vector<glm::vec3> moves;
         pic.lay(ours, scratch, points, moves);
@@ -206,7 +221,7 @@ Result compare(const Case& c) {
     for (size_t i = 0; i < was.positions.size(); ++i) {
         area += height(ours, i) > 0.1f * topToday, areaToday += height(today, i) > 0.1f * topToday;
         if (today.positions[i] == was.positions[i] && ours.positions[i] == was.positions[i]) continue;
-        off.push_back(glm::distance(ours.positions[i], today.positions[i]) / topToday), offItself.push_back(glm::distance(beside.positions[i], today.positions[i]) / topToday);
+        off.push_back(glm::distance(ours.positions[i], today.positions[i]) / topToday), offItself.push_back(std::max(glm::distance(besides[0].mesh.positions[i], today.positions[i]), glm::distance(besides[1].mesh.positions[i], today.positions[i])) / topToday);
     }
     const auto most = [](std::vector<float>& all, float share) {
         const auto at = all.begin() + std::ptrdiff_t(float(all.size() - 1) * share);
@@ -216,12 +231,15 @@ Result compare(const Case& c) {
     CHECK(!off.empty());
     out.apart = most(off, 1.0f), out.most99 = most(off, 0.99f), out.itself = most(offItself, 1.0f), out.itself99 = most(offItself, 0.99f);
     out.high = top / topToday, out.wide = area / std::max(areaToday, 1.0f);
+    std::array<size_t, 2> turnedBeside{};
     for (const glm::uvec3& t : was.triangles) {
         const auto normal = [&](const Mesh& m) { return glm::cross(m.positions[t.y] - m.positions[t.x], m.positions[t.z] - m.positions[t.x]); };
         const glm::vec3 before = normal(was);
-        out.turned += glm::dot(before, normal(ours)) < 0.0f, out.turnedToday += glm::dot(before, normal(today)) < 0.0f, out.turnedItself += glm::dot(before, normal(beside)) < 0.0f;
+        out.turned += glm::dot(before, normal(ours)) < 0.0f, out.turnedToday += glm::dot(before, normal(today)) < 0.0f;
+        for (size_t k = 0; k < besides.size(); ++k) turnedBeside[k] += glm::dot(before, normal(besides[k].mesh)) < 0.0f;
         out.touched += normal(today) != before;
     }
+    out.turnedItself = std::max(turnedBeside[0], turnedBeside[1]);
     static const char* const kKinds[] = {"alpha", "stencil", "both", "roll", "round"};
     std::printf("  %-8s %-7s %-6s %2.0f deg %s %3.0f %2d strokes: height %.3f, area %.3f, apart %.3f, p99 %.3f (today beside itself %.3f, %.3f) | turned %zu (%zu, %zu) of %zu | %.3f radii\n", brushName(c.brush), kKinds[int(c.kind)],
                 c.folds == kRim ? "rim" : c.folds < 0.0f ? "level" : "folds", double(c.tilt), c.invert ? "carved" : "raised", double(c.strength * 100.0f), c.strokes, double(out.high), double(out.wide),
@@ -232,9 +250,6 @@ Result compare(const Case& c) {
 
 // What isn't as today yet, and does no damage: the height is today's, nothing more than a tenth over today's turns over. Each says so in the log.
 const char* known(const Case& c) {
-    if (c.kind == Kind::Roll && c.folds == kRim) return "a tile at a rim lies beside today's: the pen's place in depth";
-    if (c.kind == Kind::Roll && c.tilt > 0.0f && c.folds >= 0.0f) return "a tile on folds seen from the side lies beside today's: the pen's place in depth";
-    if (c.brush == BrushType::Clay) return "Clay with an alpha on folds";
     if (c.strokes > 1) return "ten strokes in one spot turn a few more triangles";
     return nullptr;
 }
@@ -247,8 +262,8 @@ void sameAsToday(const Case& c) {
     // (Roll's tiles are cut off hard at their edge: a point half a pixel over it stands or doesn't, today as well.)
     const bool apart = r.apart < std::max(0.15f, 1.25f * r.itself) && r.most99 < std::max(0.08f, 1.25f * r.itself99), turns = r.turned <= turned;
     const char* const why = known(c);
-    if (why && !(apart && turns)) std::printf("  KNOWN: %s\n", why);
-    CHECK(apart || (why && (c.kind == Kind::Roll || c.brush == BrushType::Clay)));
+    if (why && !turns) std::printf("  KNOWN: %s\n", why);
+    CHECK(apart);
     CHECK(turns || (why && r.turned <= turned + turned / 8));
 }
 
@@ -273,6 +288,13 @@ TEST(screen_sculpt_roll_is_the_brush_on_the_mesh) { rows(Kind::Roll); }
 TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
     for (const BrushType brush : {BrushType::Clay, BrushType::Flatten, BrushType::Crease}) sameAsToday({.kind = Kind::Alpha, .folds = 0.05f, .brush = brush});
     sameAsToday({.kind = Kind::Both});
+    for (const Kind kind : {Kind::Alpha, Kind::Stencil}) { // (Clay's plane goes by the pen's place, so it shows first where that is off)
+        for (const float folds : {kLevel, kRim}) sameAsToday({.kind = kind, .folds = folds, .brush = BrushType::Clay});
+        sameAsToday({.kind = kind, .folds = 0.05f, .strength = 1.0f, .brush = BrushType::Clay});
+        sameAsToday({.kind = kind, .folds = 0.05f, .tilt = 45.0f, .brush = BrushType::Clay, .invert = true});
+        sameAsToday({.kind = kind, .strokes = 10, .brush = BrushType::Clay});
+    }
+    sameAsToday({.kind = Kind::Roll, .folds = 0.05f, .brush = BrushType::Clay});
     compare({.kind = Kind::Round, .folds = 0.05f, .brush = BrushType::Clay}); // (beside Clay with an alpha: what is Clay's own)
 }
 
@@ -324,13 +346,13 @@ TEST(screen_sculpt_a_stamped_stroke_begun_on_another_is_done_again_as_it_was) {
     const auto alpha = std::make_shared<const BrushAlpha>(BrushAlpha::fromImage(pattern(), "pattern"));
     const auto stencil = std::make_shared<Stencil>();
     stencil->set(pattern(), "pattern", "");
-    stencil->size = 0.7f;
-    const auto draw = [&](ScreenSculpt& pic, int stroke) { // two that cross, near the outline; each dab turned another way
+    stencil->size = 0.7f, stencil->center = {0.92f, 0.5f}; // (its bar across the second stroke)
+    const auto draw = [&](ScreenSculpt& pic, int stroke, float turn = 0.4f) { // two that cross, near the outline; each dab turned another way
         for (int k = 0; k <= 12; ++k) {
             const float t = float(k) / 12.0f;
             ScreenSculpt::Dab d;
             d.x = kSize * (stroke ? 0.66f + 0.2f * t : 0.78f), d.y = kSize * (stroke ? 0.52f : 0.4f + 0.25f * t), d.radius = 45.0f, d.strength = 0.8f;
-            shapeDab(d, {alpha, topOf(glm::inverse(v.view), 0.4f * float(k)), 1.0f, stroke ? stencil : nullptr, v.proj * v.view, 1.0f}, float(kSize));
+            shapeDab(d, {alpha, topOf(glm::inverse(v.view), turn * float(k)), 1.0f, stroke ? stencil : nullptr, v.proj * v.view, 1.0f}, float(kSize));
             pic.dab(d);
         }
     };
@@ -380,12 +402,17 @@ TEST(screen_sculpt_a_stamped_stroke_begun_on_another_is_done_again_as_it_was) {
     draw(waited, 1);
     CHECK(two.crosses());
     CHECK(two.again(anew, was, 4, press, castNow));
-    Mesh right = was, redone = was;
-    lay(waited, right), lay(anew, redone);
+    ScreenSculpt unturned; // (the ruler says no: the same dabs, none turned)
+    CHECK(unturned.begin(v, ScreenSculpt::castDepth(v, all, castNow)));
+    unturned.ground(was, 4, &press);
+    draw(unturned, 1, 0.0f);
+    Mesh right = was, redone = was, wrong = was;
+    lay(waited, right), lay(anew, redone), lay(unturned, wrong);
     const float height = apart(right, was), off = apart(redone, right) / height;
-    std::printf("  a stamped stroke done again: %.5f of the height off the one that waited\n", double(off));
+    std::printf("  a stamped stroke done again: %.5f of the height off the one that waited (none turned: %.3f), height %.4f\n", double(off), double(apart(wrong, right) / height), double(height));
     CHECK(height > 0.01f);
     CHECK(off < 1e-3f);
+    CHECK(apart(wrong, right) > 0.1f * height);
 }
 
 // The ruler says no: the same strokes laid round are far from today's.

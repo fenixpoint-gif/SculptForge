@@ -25,6 +25,7 @@ CASES = [
     ("carved", ["run brush_set_alpha name=scales"], ["hold alt", LINE + "k", "hold none"], []),
     # another alpha is picked while the first stroke may still be on its way to the mesh: each keeps its own
     ("two", ["run brush_set_alpha name=scales"], ["drag_frames 0.32 0.40 0.45 0.40 8 g", "run brush_set_alpha name=square", "drag_frames 0.34 0.62 0.47 0.62 8 h"], []),
+    ("clay", ["key 2", "brush_size 40", "run brush_set_alpha name=scales"], [LINE + "l"], ["key 1"]),  # (the stroke of the first one)
 ]
 STROKES = sum(1 for c in CASES for s in c[2] if s.startswith("drag_frames"))
 
@@ -128,6 +129,8 @@ for name, *_ in CASES:
     print(f"    height without the seams: {low / low_today:.3f} of today's ({low_itself / low_today:.3f})")
     if high > 1.08 * max(high_today, high_itself) or low < 0.92 * min(low_today, low_itself) or p99 > max(0.15, 1.25 * own99):
         fails.append(f"{name}: not the stroke the brush on the mesh leaves")
+if mesh("clay-after") == mesh("alpha-after"):
+    fails.append("clay: the brush wasn't picked, the stroke is the Standard brush's")
 for f in fails:
     print("FAIL", f)
 sys.exit(1 if fails else 0)

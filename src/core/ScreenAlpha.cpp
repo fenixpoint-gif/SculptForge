@@ -61,8 +61,7 @@ struct Shaped final : ScreenSculpt::Rule {
 
 float ScreenAlpha::reach() const { return shaped() ? kAlphaReach : 1.0f; }
 
-// Clay stays with the mesh: on folds, with an alpha, it lies up to a fifth of its height beside the brush there.
-bool ScreenAlpha::takes(BrushType brush) { return ScreenSculpt::takes(brush) && !ScreenSculpt::ruleOf(brush) && brush != BrushType::Clay; }
+bool ScreenAlpha::takes(BrushType brush) { return ScreenSculpt::takes(brush) && !ScreenSculpt::ruleOf(brush); }
 
 glm::vec4 ScreenAlpha::lie(const glm::vec3& normal, float points) const { return glm::vec4(upOn(up, normal), std::sqrt(kPi / std::max(points, 1.0f))); }
 
