@@ -3,9 +3,12 @@
 #include "core/ScreenAlpha.h"
 
 #include "core/Sculpt.h"
+#include "core/ThreadPool.h"
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
+#include <vector>
 
 namespace sf {
 
@@ -38,13 +41,19 @@ struct Shaped final : ScreenSculpt::Rule {
         return f > 0.0f ? k.offsetWith(p.x, f) * d.share : glm::vec3(0.0f);
     }
     void onPlane(ScreenSculpt::OnMesh& d, const Sample& s) const override {
+        constexpr size_t kPart = 1 << 15;
         const float most = d.reach() * d.reach();
-        size_t in = 0;
-        for (const glm::vec3& x : s.places) {
-            const glm::vec3 o = x - d.kernel.center;
-            in += glm::dot(o, o) < most;
-        }
-        d.own = shape.lie(d.kernel.areaNormal, float(std::max<size_t>(in, 1) * s.each));
+        std::vector<size_t> parts((s.places.size() + kPart - 1) / kPart, 0); // the mesh's points under it
+        poolFor(s.places.size(), [&](size_t from, size_t to) {
+            size_t in = 0;
+            for (size_t i = from; i < to; ++i) {
+                const glm::vec3 o = s.places[i] - d.kernel.center;
+                if (glm::dot(o, o) < most) in += s.stands(i);
+            }
+            parts[from / kPart] += in;
+        }, kPart);
+        const size_t in = std::accumulate(parts.begin(), parts.end(), size_t(0));
+        d.own = shape.lie(d.kernel.areaNormal, float(std::max<size_t>(in, 1)));
     }
 };
 
@@ -52,7 +61,8 @@ struct Shaped final : ScreenSculpt::Rule {
 
 float ScreenAlpha::reach() const { return shaped() ? kAlphaReach : 1.0f; }
 
-bool ScreenAlpha::takes(BrushType brush) { return ScreenSculpt::takes(brush) && !ScreenSculpt::ruleOf(brush); }
+// Clay stays with the mesh: on folds, with an alpha, it lies up to a fifth of its height beside the brush there.
+bool ScreenAlpha::takes(BrushType brush) { return ScreenSculpt::takes(brush) && !ScreenSculpt::ruleOf(brush) && brush != BrushType::Clay; }
 
 glm::vec4 ScreenAlpha::lie(const glm::vec3& normal, float points) const { return glm::vec4(upOn(up, normal), std::sqrt(kPi / std::max(points, 1.0f))); }
 

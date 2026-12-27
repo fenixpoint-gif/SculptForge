@@ -11,6 +11,7 @@
 #include "app/Ui.h"
 
 #include "core/Image.h"
+#include "core/ScreenAlpha.h"
 #include "render/GL.h"
 
 #include <SDL3/SDL.h>
@@ -88,7 +89,7 @@ const char* App::screenFirstRefusal() {
     if (std::round(strokeStrength() * 100.0f) > std::round(kStrongest * 100.0f)) return "strong stroke"; // (as the slider shows it; at full pressure: a pen only lowers it)
     if (strokeInvert_) return "carving"; // (on folds it goes deeper than the brush on the mesh does: today's way until that is cured)
     if (strokeType_ != StrokeType::Dots && strokeType_ != StrokeType::LazyMouse) return "this stroke type";
-    if (!doc_.brushAlpha.empty() || (alphaPool_ && !alphaPool_->empty()) || rollStroke_ || doc_.stencil.active()) return "an alpha or a stencil";
+    if (screenFirstShaped() && !ScreenAlpha::takes(strokeBrush_)) return "an alpha or a stencil";
     if (!accumulate_ || autoMask_.any() || uiPrefs_.connectedOnly || uiPrefs_.viewFalloff || uiPrefs_.contactFacing || uiPrefs_.visibleOnly) return "a brush option";
     if (Sculptor::copies(symmetry_).size() != 1) return "symmetry";
     if (!mesh.layers.empty()) return "layers";
@@ -181,7 +182,8 @@ bool App::screenFirstReady(bool last) {
     screenFirst_ = ScreenFirst::Off;
     picture_.reset();
     pictureWhy_ = renderer_.pictureFailed() ? "this graphics card" : "the view was not ready";
-    asyncStroke_ = asyncStrokeAllowed(); // (on the solver thread, as beginStroke would have had it: no recipe and no alpha here)
+    asyncStroke_ = asyncStrokeAllowed(); // (on the solver thread, as beginStroke would have had it: no recipe here)
+    if (asyncStroke_) screenFirstTakeAlpha();
     return true;
 }
 
@@ -221,8 +223,10 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     d.invert = st.invert;
     d.share = glm::distance(glm::vec2(x, y), lastDabScreen_) / dabSpacingPx(st.radiusPx, 0.15f); // (ScreenSculpt::pen: the way since the last call; at the press whatever)
     lastDabScreen_ = glm::vec2(x, y);
+    const bool shaped = pictureTile_ || screenFirstShaped(); // (Roll's last tile comes when the stroke has ended)
+    if (shaped) screenFirstStamp(d, glm::vec2(x, y), pressure, 0.0f);
     const Uint64 t0 = SDL_GetTicksNS();
-    const bool hit = picture_->pic.pen(d);
+    const bool hit = shaped ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
     picture_->dabMs += msSince(t0);
     return hit;
 }
@@ -292,6 +296,7 @@ void App::screenFirstWaiting() {
 }
 
 bool App::screenFirstRelease() {
+    rollLastTile();
     SF_SPAN("picture: release");
     drainStrokeDabs(0.0);
     if (screenFirst_ != ScreenFirst::Painting) return false;

@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# ui_picture_stroke_stamps: strokes with an alpha, the Stencil and Roll in the app's own loop (the only one that paints on the picture), once
+# on the picture and once with the brush on the mesh. Every stroke must go on the picture, leave what the brush leaves, and undo exactly.
+#   check_stamp_take.py APP OUT_DIR
+import array, glob, os, shutil, subprocess, sys
+
+app, root = sys.argv[1], sys.argv[2]
+shutil.rmtree(root, ignore_errors=True)
+fails = []
+
+START = ["run ui_look look=classic layout=classic", "run new_sphere subdivisions=7", "camera 0 0", "key f", "wait_idle 30", "brush_size 40", "wait 1"]
+DONE = ["wait_value picture_strokes_waiting == 0 60", "wait_value stroke_draining == 0 60", "wait_idle 30"]
+LINE = "drag_frames 0.32 0.45 0.50 0.56 12 "
+# name, how the brush is set, the strokes (and what comes between them), how it is put back
+CASES = [
+    ("alpha", ["run brush_set_alpha name=scales"], [LINE + "a"], []),
+    ("turned", ["run brush_alpha_options follow_stroke=true angle=30"], [LINE + "b"], ["run brush_alpha_options follow_stroke=false angle=0"]),
+    ("stencil", ["run stencil_load alpha=true reset=true", "run brush_set_alpha name=round"], [LINE + "c"], ["run stencil_set visible=false"]),
+    ("roll", ["run brush_set_alpha name=scales", "run brush_alpha_options roll=true"], [LINE + "d"], []),
+    ("rollclick", [], ["drag_frames 0.42 0.50 0.421 0.50 2 e"], []),  # (its only tile is laid as the pen lifts)
+    ("rollround", ["run brush_set_alpha name=round"], [LINE + "f"], ["run brush_alpha_options roll=false"]),
+    # another alpha is picked while the first stroke may still be on its way to the mesh: each keeps its own
+    ("two", ["run brush_set_alpha name=scales"], ["drag_frames 0.32 0.40 0.45 0.40 8 g", "run brush_set_alpha name=square", "drag_frames 0.34 0.62 0.47 0.62 8 h"], []),
+]
+STROKES = sum(1 for c in CASES for s in c[2] if s.startswith("drag_frames"))
+
+
+def play(which, picture):
+    out = os.path.join(root, which)
+    user = os.path.join(out, "user")
+    os.makedirs(user)
+    lines = START[:1] + ([] if picture else ["key x"]) + START[1:]  # (SF_SCREEN_FIRST=1 starts without a mirror)
+    for name, put, strokes, back in CASES:
+        lines += put + ["wait 0.3", f"run export_ply path={name}-before.ply", "wait_idle 30"] + strokes + DONE
+        lines += [f"run export_ply path={name}-after.ply", "wait_idle 30"]
+        lines += ["key ctrl+z"] * sum(1 for s in strokes if s.startswith("drag_frames")) + DONE
+        lines += [f"run export_ply path={name}-undone.ply", "wait_idle 30"] + back
+    take = os.path.join(out, "take.sfui")
+    with open(take, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    env = dict(os.environ, SF_NO_UPDATE_CHECK="1", SF_ISOLATE="1", SF_USER_DATA_DIR=user, SF_SCREEN_FIRST="1" if picture else "0",
+               SF_SCREEN_FIRST_VERTICES="1000", SF_PICTURE_SOFTWARE="1", SF_STROKE_BACKLOG="0", SF_TAKE_TESTS="1")
+    run = subprocess.run([app, "--benchmark-script", take, "--size", "1280x720", "--benchmark-out", os.path.join(out, "take.csv"),
+                          "--benchmark-no-video", "--log-dir", out], cwd=out, env=env, capture_output=True, text=True, timeout=400)
+    text = run.stdout + run.stderr
+    fails.extend(f"{which}: {line}" for line in text.splitlines() if line.startswith("FAIL"))
+    if run.returncode != 0:
+        fails.append(f"{which}: exit code {run.returncode}:\n{text[-3000:]}")
+    log = "".join(open(f, errors="replace").read() for f in glob.glob(os.path.join(out, "*.log")))
+    laid = sum(1 for line in log.splitlines() if "picture stroke:" in line and " dabs (" in line)
+    if laid != (STROKES if picture else 0) or (picture and ("not this one" in log or "the mesh takes this stroke" in log)):
+        fails.append(f"{which}: {laid} of {STROKES} strokes were laid from the picture; see the log in {out}")
+
+    def read(name):
+        path = os.path.join(out, name + ".ply")
+        return open(path, "rb").read() if os.path.exists(path) else b""
+
+    return read
+
+
+def places(ply):  # x y z of each point (a binary PLY: 4-byte numbers and bytes, x y z first)
+    head, body = ply.split(b"end_header\n", 1)
+    count = size = 0
+    vertex = False
+    for line in head.decode().splitlines():
+        w = line.split()
+        if w[:1] == ["element"]:
+            vertex = w[1] == "vertex"
+            count = int(w[2]) if vertex else count
+        elif w[:1] == ["property"] and vertex:
+            size += {"float": 4, "float32": 4, "int": 4, "uint": 4, "uchar": 1, "uint8": 1}[w[1]]
+    assert b"binary_little_endian" in head and count > 0
+    raw = b"".join(body[i * size:i * size + 12] for i in range(count))
+    return array.array("f", raw)
+
+
+def moved(a, b):
+    return [((a[i] - b[i]) ** 2 + (a[i + 1] - b[i + 1]) ** 2 + (a[i + 2] - b[i + 2]) ** 2) ** 0.5 for i in range(0, len(a), 3)]
+
+
+picture, mesh = play("picture", True), play("mesh", False)
+for name, *_ in CASES:
+    before = picture(name + "-before")
+    sides = [read(name + "-after") for read in (picture, mesh)]
+    if not before or not all(sides) or before != mesh(name + "-before"):
+        fails.append(f"{name}: an export is missing, or the two didn't start alike")
+        continue
+    for which, read in (("picture", picture), ("mesh", mesh)):
+        if read(name + "-undone") != before:
+            fails.append(f"{name}: undo is not exact ({which})")
+    start, ours, today = places(before), places(sides[0]), places(sides[1])
+    high, high_today = max(moved(ours, start)), max(moved(today, start))
+    if high_today == 0.0:
+        fails.append(f"{name}: the stroke moved nothing")
+        continue
+    apart = sorted(d for d, m, n in zip(moved(ours, today), moved(ours, start), moved(today, start)) if m or n)
+    p99 = apart[int(0.99 * (len(apart) - 1))] / high_today
+    print(f"{name}: {len(apart)} points, height {high / high_today:.3f} of today's, apart {apart[-1] / high_today:.3f}, p99 {p99:.3f}")
+    if not 0.92 < high / high_today < 1.08 or p99 > 0.15:
+        fails.append(f"{name}: not the stroke the brush on the mesh leaves")
+for f in fails:
+    print("FAIL", f)
+sys.exit(1 if fails else 0)
