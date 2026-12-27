@@ -7,6 +7,7 @@
 
 #include "core/BVH.h"
 #include "core/BrushAlpha.h"
+#include "core/Precision.h"
 #include "core/Primitives.h"
 #include "core/RollStroke.h"
 #include "core/ScreenAlpha.h"
@@ -158,13 +159,13 @@ Result compare(const Case& c) {
     BVH ourTree, todayTree, besideTree;
     ourTree.build(ours), todayTree.build(today), besideTree.build(beside);
     Sculptor our, by, byBeside;
-    const auto onMesh = [&](Mesh& m, BVH& tree, Sculptor& sc, const Stamp& s, glm::vec2 at) {
+    const auto onMesh = [&](Mesh& m, BVH& tree, Sculptor& sc, PickSmoother& steady, const Stamp& s, glm::vec2 at) {
         const glm::vec2 ndc = at / float(kSize) * 2.0f - 1.0f;
         const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(ndc.x / v.proj[0][0], ndc.y / v.proj[1][1], -1.0f, 0.0f)));
         RayHit hit;
         if (!tree.raycast(m, eye, ray, hit)) return;
         DabParams p;
-        p.center = eye + ray * hit.t, p.viewDir = ray, p.radius = r / px * -(v.view * glm::vec4(p.center, 1.0f)).z, p.strength = c.strength, p.invert = c.invert;
+        p.center = eye + ray * steady.filter(hit.t, 0.5f * kRadius), p.viewDir = ray, p.radius = r / px * -(v.view * glm::vec4(p.center, 1.0f)).z, p.strength = c.strength, p.invert = c.invert;
         p.alpha = s.alpha.get(), p.focal = s.focal, p.alphaWidth = s.width;
         p.alphaUp = topOf(back, s.angle);
         p.stencil.stencil = s.stencil.get(), p.stencil.viewProj = v.proj * v.view;
@@ -177,13 +178,14 @@ Result compare(const Case& c) {
         pic.ground(ours, 1); // (each dab its plane from the mesh, as in the app)
         CHECK(by.beginStroke(today, "Sculpt"));
         CHECK(byBeside.beginStroke(beside, "Sculpt"));
+        PickSmoother steady, steadyBeside; // (as the app has it)
         for (const Stamp& s : stamps) {
             ScreenSculpt::Dab d;
             d.x = s.at.x, d.y = s.at.y, d.radius = r, d.strength = c.strength, d.brush = c.brush, d.invert = c.invert;
             d.focal = s.focal;
             if (!c.plain && c.kind != Kind::Round) shapeDab(d, {s.alpha, topOf(back, s.angle), s.width, s.stencil, v.proj * v.view, 1.0f}, float(kSize));
             pic.dab(d);
-            onMesh(today, todayTree, by, s, s.at), onMesh(beside, besideTree, byBeside, s, s.at + over);
+            onMesh(today, todayTree, by, steady, s, s.at), onMesh(beside, besideTree, byBeside, steadyBeside, s, s.at + over);
         }
         by.endStroke(), byBeside.endStroke();
         std::vector<uint32_t> points;
@@ -286,7 +288,7 @@ TEST(screen_sculpt_a_stamp_keeps_held_points) {
     const auto laid = [&](std::span<const float> held) {
         ScreenSculpt pic;
         CHECK(pic.begin(v, depthOf(mesh, v)));
-        pic.ground(mesh, 1, nullptr, held);
+        pic.ground(mesh, 1, nullptr, held.empty() ? ScreenSculpt::Weight() : [held](uint32_t i) { return held[i]; });
         ScreenSculpt::Dab d;
         d.x = d.y = 0.5f * kSize, d.radius = 80.0f;
         shapeDab(d, {alpha, up, 1.0f, nullptr, v.proj * v.view, 1.0f}, float(kSize));
@@ -311,6 +313,79 @@ TEST(screen_sculpt_a_stamp_keeps_held_points) {
         }
     }
     CHECK(still > 100 && went > 100);
+}
+
+// A stamped stroke that crosses one not yet on the mesh is done again once that is: with its own alpha, turn and Stencil, as if the pen had waited.
+TEST(screen_sculpt_a_stamped_stroke_begun_on_another_is_done_again_as_it_was) {
+    Mesh mesh = makeIcosphere(7);
+    mesh.recomputeAllNormals();
+    ScreenSculpt::View v;
+    v.view = glm::lookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)), v.proj = glm::perspective(0.5f, 1.0f, 0.1f, 20.0f), v.width = v.height = kSize;
+    const auto alpha = std::make_shared<const BrushAlpha>(BrushAlpha::fromImage(pattern(), "pattern"));
+    const auto stencil = std::make_shared<Stencil>();
+    stencil->set(pattern(), "pattern", "");
+    stencil->size = 0.7f;
+    const auto draw = [&](ScreenSculpt& pic, int stroke) { // two that cross, near the outline; each dab turned another way
+        for (int k = 0; k <= 12; ++k) {
+            const float t = float(k) / 12.0f;
+            ScreenSculpt::Dab d;
+            d.x = kSize * (stroke ? 0.66f + 0.2f * t : 0.78f), d.y = kSize * (stroke ? 0.52f : 0.4f + 0.25f * t), d.radius = 45.0f, d.strength = 0.8f;
+            shapeDab(d, {alpha, topOf(glm::inverse(v.view), 0.4f * float(k)), 1.0f, stroke ? stencil : nullptr, v.proj * v.view, 1.0f}, float(kSize));
+            pic.dab(d);
+        }
+    };
+    const auto lay = [](ScreenSculpt& pic, Mesh& m) {
+        ScreenSculpt::Scratch scratch;
+        std::vector<uint32_t> points;
+        std::vector<glm::vec3> moves;
+        pic.lay(m, scratch, points, moves);
+        CHECK(!points.empty());
+        for (size_t i = 0; i < points.size(); ++i) m.positions[points[i]] += moves[i];
+        m.recomputeAllNormals();
+    };
+    const auto apart = [](const Mesh& a, const Mesh& b) {
+        float most = 0.0f;
+        for (size_t i = 0; i < a.positions.size(); ++i) most = std::max(most, glm::distance(a.positions[i], b.positions[i]));
+        return most;
+    };
+    ScreenSculpt::Dab press;
+    press.x = kSize * 0.66f, press.y = kSize * 0.52f, press.radius = 45.0f;
+    const ScreenSculpt::Rect all{0, 0, kSize, kSize};
+    ScreenSculpt one, two, waited, anew;
+    BVH tree;
+    const ScreenSculpt::Cast cast = [&](const glm::vec3& from, const glm::vec3& way, glm::vec3& at) {
+        RayHit hit;
+        if (!tree.raycast(mesh, from, way, hit)) return false;
+        at = hit.position;
+        return true;
+    };
+    tree.build(mesh);
+    CHECK(one.begin(v, ScreenSculpt::castDepth(v, all, cast)));
+    one.ground(mesh, 4);
+    draw(one, 0);
+    two.beginOn(one);
+    draw(two, 1);
+    lay(one, mesh);
+    const Mesh was = mesh;
+    BVH now; // (the mesh with the first stroke on it)
+    now.build(mesh);
+    const ScreenSculpt::Cast castNow = [&](const glm::vec3& from, const glm::vec3& way, glm::vec3& at) {
+        RayHit hit;
+        if (!now.raycast(was, from, way, hit)) return false;
+        at = hit.position;
+        return true;
+    };
+    CHECK(waited.begin(v, ScreenSculpt::castDepth(v, all, castNow)));
+    waited.ground(was, 4, &press);
+    draw(waited, 1);
+    CHECK(two.crosses());
+    CHECK(two.again(anew, was, 4, press, castNow));
+    Mesh right = was, redone = was;
+    lay(waited, right), lay(anew, redone);
+    const float height = apart(right, was), off = apart(redone, right) / height;
+    std::printf("  a stamped stroke done again: %.5f of the height off the one that waited\n", double(off));
+    CHECK(height > 0.01f);
+    CHECK(off < 1e-3f);
 }
 
 // The ruler says no: the same strokes laid round are far from today's.

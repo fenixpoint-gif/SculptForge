@@ -167,6 +167,7 @@ add_library(sculptforge_core STATIC
   src/core/SculptBatch.cpp
   src/core/ScreenAlpha.cpp
   src/core/ScreenSculpt.cpp
+  src/core/ScreenSculptAgain.cpp
   src/core/ScreenSculptLay.cpp
   src/core/ScreenSculptWait.cpp
   src/core/Dyntopo.cpp

@@ -22,6 +22,7 @@ CASES = [
     ("rollfront", [], [FRONT + "i"], []),
     ("rollround", ["run brush_set_alpha name=round"], [LINE + "f"], []),
     ("rollroundfront", [], [FRONT + "j"], ["run brush_alpha_options roll=false"]),
+    ("carved", ["run brush_set_alpha name=scales"], ["hold alt", LINE + "k", "hold none"], []),
     # another alpha is picked while the first stroke may still be on its way to the mesh: each keeps its own
     ("two", ["run brush_set_alpha name=scales"], ["drag_frames 0.32 0.40 0.45 0.40 8 g", "run brush_set_alpha name=square", "drag_frames 0.34 0.62 0.47 0.62 8 h"], []),
 ]
