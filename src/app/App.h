@@ -699,6 +699,8 @@ private:
     struct PictureStroke {
         ScreenSculpt pic;
         std::string label;
+        std::shared_ptr<const ScreenSculpt::Rule> rule; // a recipe brush's, its dab spacing and pressure power (ScreenFirst.cpp)
+        float spacing = 0.15f, pressurePower = 1.0f;
         bool begun = false, laid = false; // its undo record is open; it is on the mesh
         double dabMs = 0.0;
         Uint64 lift = 0;

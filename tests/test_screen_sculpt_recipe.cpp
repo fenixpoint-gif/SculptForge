@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 using namespace sf;
 
@@ -112,11 +113,53 @@ TEST(screen_sculpt_recipe_depth_and_pattern_as_on_the_mesh) {
     cells("Stone Carve", 0.0f);
     cells("Stone Carve", 0.03f);
 }
+// The ones the app hands to the picture, by name: a recipe that joins or leaves them does so on purpose.
+TEST(screen_sculpt_recipe_the_ones_taken) {
+    std::string taken;
+    for (const BrushRecipe& r : builtinBrushRecipes())
+        if (screenRecipeRule(r)) taken += r.name + ";";
+    std::printf("  taken: %s\n", taken.c_str());
+    for (const char* name : {"Plane Cutter;", "Bevel Scrape;", "Stud Row;", "Scale Mail;", "Dragon Scales;", "Stone Carve;", "Eroded Stone;"}) CHECK(taken.find(name) != std::string::npos);
+}
+// Held points (a mask) and points that aren't there (hidden, covered) don't move; the rest move as without them.
+TEST(screen_sculpt_recipe_leaves_held_and_hidden_points) {
+    Mesh mesh = makePlane(200, 2.0f);
+    const glm::vec3 n = mesh.normals[0], up = std::abs(n.y) > 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0), side = glm::normalize(glm::cross(up, n));
+    ScreenSculpt::View v;
+    v.view = glm::lookAt(n * 3.0f, glm::vec3(0.0f), side);
+    v.proj = glm::ortho(-0.8f, 0.8f, -0.8f, 0.8f, 0.1f, 10.0f);
+    v.width = v.height = kSize;
+    const glm::vec4 c = v.proj * v.view * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    const std::vector<float> depth(size_t(kSize) * kSize, c.z / c.w * 0.5f + 0.5f);
+    for (const BrushRecipe& r : builtinBrushRecipes()) {
+        const auto rule = screenRecipeRule(r);
+        if (!rule) continue;
+        std::vector<float> weights(mesh.vertexCount(), 1.0f);
+        for (size_t i = 0; i < weights.size(); ++i) {
+            const float x = glm::dot(mesh.positions[i], side);
+            if (x < -0.05f) weights[i] = 0.0f;
+            else if (x < 0.0f) weights[i] = -1.0f;
+        }
+        ScreenSculpt pic;
+        CHECK(pic.begin(v, depth));
+        for (float x = 150.0f; x <= 250.0f; x += 10.0f) {
+            ScreenSculpt::Dab d;
+            d.x = x, d.y = 200.0f, d.radius = 50.0f, d.strength = 0.5f, d.rule = rule;
+            CHECK(pic.dab(d));
+        }
+        ScreenSculpt::Scratch scratch;
+        scratch.weights = weights;
+        std::vector<uint32_t> points;
+        std::vector<glm::vec3> moves;
+        pic.lay(mesh, scratch, points, moves);
+        for (size_t i = 0; i < points.size(); ++i) CHECK(weights[points[i]] > 0.0f || glm::length(moves[i]) == 0.0f);
+    }
+}
 // A plane needs ground that isn't flat to do anything.
 TEST(screen_sculpt_recipe_scrape_as_on_the_mesh) { cells("Plane Cutter", 0.03f); }
 
 TEST(screen_sculpt_recipe_refuses_what_it_cannot_do) {
     for (const BrushRecipe& r : builtinBrushRecipes())
-        if (r.smooth > 0.0f || r.pinch != 0.0f || r.drag > 0.0f || !r.alpha.empty() || r.direction == BrushRecipe::Direction::Inflate)
+        if (r.smooth > 0.0f || r.pinch != 0.0f || r.drag > 0.0f || !r.alpha.empty() || r.jitter > 0.0f || r.direction == BrushRecipe::Direction::Inflate)
             CHECK(screenRecipeRule(r) == nullptr);
 }

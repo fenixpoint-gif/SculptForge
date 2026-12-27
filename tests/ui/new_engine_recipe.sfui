@@ -1,0 +1,35 @@
+# cold (the number of points that counts as heavy is read once per process: a warm server would keep the last test's)
+# Recipe brushes on a heavy model (here: any model, SF_SCREEN_FIRST_VERTICES=1000, CMakeLists.txt): the new engine takes one it has the formula for, and
+# never through a mask; the others, and a masked model, go the way they did before. Undo takes each stroke back.
+wait_idle
+expect_value picture_strokes == 1
+snapshot_start
+interactive_strokes on
+key x
+wait 0.2
+expect_value symmetry_x == 0
+run brush_use name="Stone Carve"
+wait 0.2
+stroke 0.45 0.45 0.55 0.5 0.3
+wait_idle
+expect_not "this brush"
+expect_not "a brush option"
+expect_not "strong stroke"
+shot 01-taken
+run brush_use name="Clay Drag"
+wait 0.2
+stroke 0.45 0.55 0.55 0.6 0.3
+wait_idle
+expect "this brush"
+shot 02-not-taken
+run brush_use name="Stone Carve"
+run mask_all
+wait 0.2
+stroke 0.45 0.45 0.55 0.5 0.3
+wait_idle
+expect "a mask"
+shot 03-masked
+# every stroke is one the undo takes back to the bit
+undo_all
+wait_idle
+expect_restored

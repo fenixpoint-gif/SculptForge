@@ -11,12 +11,14 @@
 #include "app/Ui.h"
 
 #include "core/Image.h"
+#include "core/ScreenSculptRecipe.h"
 #include "render/GL.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -25,6 +27,14 @@ namespace sf {
 namespace {
 
 double msSince(Uint64 t0) { return double(SDL_GetTicksNS() - t0) * 1e-6; }
+
+// A recipe brush's formula for one stroke, the view's Front faces option on top of its own. Null: its strokes are the mesh's.
+std::shared_ptr<const ScreenSculpt::Rule> recipeRule(const BrushRecipe& r, bool frontFacesOnly) {
+    if (!frontFacesOnly || r.frontFacesOnly) return screenRecipeRule(r);
+    BrushRecipe with = r;
+    with.frontFacesOnly = true;
+    return screenRecipeRule(with);
+}
 
 } // namespace
 
@@ -84,12 +94,13 @@ const char* App::screenFirstRefusal() {
     if (mesh.vertexCount() < heavyFrom()) return "a light model";
     if (software || renderer_.pictureFailed()) return "this graphics card";
     if (!strokeSculpt_ || strokePaint_ || strokeMask_ || strokeFaceGroup_) return "painting and masking";
-    if (strokeRecipe() || !(strokeBrush_ == BrushType::Standard || (clay && strokeBrush_ == BrushType::Clay))) return "this brush";
+    const BrushRecipe* recipe = strokeRecipe();
+    if (recipe ? !screenRecipeRule(*recipe) : !(strokeBrush_ == BrushType::Standard || (clay && strokeBrush_ == BrushType::Clay))) return "this brush";
     if (std::round(strokeStrength() * 100.0f) > std::round(kStrongest * 100.0f)) return "strong stroke"; // (as the slider shows it; at full pressure: a pen only lowers it)
     if (strokeInvert_) return "carving"; // (on folds it goes deeper than the brush on the mesh does: today's way until that is cured)
     if (strokeType_ != StrokeType::Dots && strokeType_ != StrokeType::LazyMouse) return "this stroke type";
     if (!doc_.brushAlpha.empty() || (alphaPool_ && !alphaPool_->empty()) || rollStroke_ || doc_.stencil.active()) return "an alpha or a stencil";
-    if (!accumulate_ || autoMask_.any() || uiPrefs_.connectedOnly || uiPrefs_.viewFalloff || uiPrefs_.contactFacing || uiPrefs_.visibleOnly) return "a brush option";
+    if ((!accumulate_ && !recipe) || autoMask_.any() || uiPrefs_.connectedOnly || uiPrefs_.viewFalloff || uiPrefs_.contactFacing || uiPrefs_.visibleOnly) return "a brush option";
     if (Sculptor::copies(symmetry_).size() != 1) return "symmetry";
     if (!mesh.layers.empty()) return "layers";
     if (mesh.hasMask()) return "a mask";
@@ -181,7 +192,7 @@ bool App::screenFirstReady(bool last) {
     screenFirst_ = ScreenFirst::Off;
     picture_.reset();
     pictureWhy_ = renderer_.pictureFailed() ? "this graphics card" : "the view was not ready";
-    asyncStroke_ = asyncStrokeAllowed(); // (on the solver thread, as beginStroke would have had it: no recipe and no alpha here)
+    asyncStroke_ = !strokeRecipe() && asyncStrokeAllowed(); // (on the solver thread, as beginStroke would have had it; a recipe stays in the frame loop: no copy of it was made)
     return true;
 }
 
@@ -215,11 +226,12 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     d.x = (x - c.x) * scale;
     d.y = (c.h - (y - c.y)) * scale;
     d.radius = st.radiusPx * scale * (st.pressureSize ? std::max(pressure, 0.05f) : 1.0f);
-    d.strength = std::min(st.strength, kStrongest) * (st.pressureStrength ? pressure : 1.0f); // (turned up in mid-stroke: up to the limit)
+    d.strength = std::min(st.strength, kStrongest) * (st.pressureStrength ? std::pow(pressure, picture_->pressurePower) : 1.0f); // (turned up in mid-stroke: up to the limit)
     d.focal = st.focal;
-    d.brush = st.brush;
+    d.rule = picture_->rule;
+    d.brush = d.rule ? BrushType::Standard : st.brush;
     d.invert = st.invert;
-    d.share = glm::distance(glm::vec2(x, y), lastDabScreen_) / dabSpacingPx(st.radiusPx, 0.15f); // (ScreenSculpt::pen: the way since the last call; at the press whatever)
+    d.share = glm::distance(glm::vec2(x, y), lastDabScreen_) / dabSpacingPx(st.radiusPx, picture_->spacing); // (ScreenSculpt::pen: the way since the last call; at the press whatever)
     lastDabScreen_ = glm::vec2(x, y);
     const Uint64 t0 = SDL_GetTicksNS();
     const bool hit = picture_->pic.pen(d);
@@ -266,7 +278,11 @@ void App::screenFirstShot(const char* prefix, int which) { // 0 before, 1 as the
 std::shared_ptr<App::PictureStroke> App::newPictureStroke() {
     std::shared_ptr<PictureStroke> p = pictureSpare_ && pictureSpare_.use_count() == 1 ? std::move(pictureSpare_) : std::make_shared<PictureStroke>();
     pictureSpare_.reset();
-    p->label = brushLabel(strokeBrush_);
+    const BrushRecipe* recipe = strokeRecipe();
+    p->label = recipe ? recipe->name : brushLabel(strokeBrush_);
+    p->rule = recipe ? recipeRule(*recipe, frontFacesOnly_) : nullptr;
+    p->spacing = recipe ? recipe->spacing : 0.15f;
+    p->pressurePower = recipe ? recipe->pressureCurve : 1.0f;
     p->begun = p->laid = false;
     p->dabMs = 0.0, p->lift = 0;
     p->number = ++pictureNumber_;
@@ -472,7 +488,7 @@ bool App::screenFirstPressNow(float x, float y, Uint8 button) {
     steadyCursor_ = grabScreen_ = glm::vec2(x, y);
     grabScreenOffset_ = glm::vec2(0.0f);
     {
-        const auto it = brushCurves_.find(pressureCurveKey(strokeBrush_, nullptr));
+        const auto it = brushCurves_.find(pressureCurveKey(strokeBrush_, strokeRecipe()));
         strokeCurve_ = it == brushCurves_.end() ? PressurePoints() : it->second;
     }
     discordStrokeAt_ = double(SDL_GetTicksNS()) * 1e-9;
