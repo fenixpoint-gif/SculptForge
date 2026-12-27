@@ -1,0 +1,47 @@
+// SculptForge - open source digital sculpting
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Clay Block on the picture: as BrushType::ClayBlock in Sculpt.cpp (without an alpha, which the picture doesn't carry).
+#include "core/ScreenRules.h"
+
+#include "core/Sculpt.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace sf {
+namespace {
+
+struct ClayBlock final : ScreenSculpt::Rule {
+    ClayBlock() { reach = 1.3f; } // (the square tip's corners)
+    glm::vec3 offset(const ScreenSculpt::OnMesh& d, const glm::vec3& x, const glm::vec3&) const override {
+        const PlaneKernel& k = d.kernel;
+        const glm::vec3 n = k.areaNormal;
+        glm::vec3 up = PlaneKernel::flat(d.up, n);
+        if (glm::length(up) < 1e-6f) up = PlaneKernel::flat(std::abs(n.x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0), n);
+        up = glm::normalize(up);
+        const glm::vec3 right = glm::cross(up, n), o = x - k.center;
+        // A square tip with rounded corners and a flat top.
+        const float cheb = std::max(std::abs(glm::dot(o, right)), std::abs(glm::dot(o, up))) / k.r;
+        const float corner = std::clamp((1.3f - glm::length(o) / k.r) / 0.3f, 0.0f, 1.0f);
+        const float edge = std::clamp((1.0f - cheb) / 0.35f, 0.0f, 1.0f);
+        float w = edge * edge * (3.0f - 2.0f * edge) * corner;
+        if (k.focal < 0.0f) w = std::pow(w, std::exp2(2.0f * std::max(k.focal, -1.0f))); // (harder edges)
+        else if (k.focal > 0.0f) {                                                     // (toward a soft round point)
+            const float f = std::min(k.focal, 1.0f);
+            w *= 1.0f - f + f * brushFalloff(glm::length(o), k.r * 1.3f, f);
+        }
+        const glm::vec3 plane = k.areaCenter + n * (k.sign * k.r * 0.08f * k.s);
+        const float h = glm::dot(x - plane, n);
+        if (!(k.sign * h < 0.0f)) return glm::vec3(0.0f);
+        return -n * (h * w * clayPull(k.s) * d.share);
+    }
+};
+
+} // namespace
+
+const ScreenSculpt::Rule& clayBlockRule() {
+    static const ClayBlock rule;
+    return rule;
+}
+
+} // namespace sf

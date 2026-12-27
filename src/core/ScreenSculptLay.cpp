@@ -8,6 +8,8 @@
 #include "core/ScreenSculptCells.h"
 #include "core/ScreenSculptLeans.h"
 
+#include "core/ScreenRules.h"
+
 #include "core/ThreadPool.h"
 
 #include <algorithm>
@@ -36,6 +38,8 @@ using OnMesh = ScreenSculpt::OnMesh;
 const ScreenSculpt::Rule* ScreenSculpt::ruleOf(BrushType brush) {
     switch (brush) {
     // (a brush with a formula of its own: case BrushType::X: return its Rule)
+    case BrushType::ClayBlock: return &clayBlockRule();
+    case BrushType::Layer: return &layerRule();
     default: return nullptr;
     }
 }
