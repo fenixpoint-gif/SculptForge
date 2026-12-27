@@ -16,9 +16,15 @@ struct Layer final : ScreenSculpt::Rule {
         const PlaneKernel& k = d.kernel;
         const float f = brushFalloff(glm::length(x - k.center), k.r, k.focal);
         const float target = k.sign * k.r * 0.08f * k.s * f; // (a height, not a step: the dab's share doesn't count)
-        const float done = glm::dot(x - from, k.areaNormal);
-        if (!(k.sign * (target - done) > 0.0f)) return glm::vec3(0.0f);
-        return k.areaNormal * (target - done);
+        // As today's brush: what a point has risen keeps the direction its first dab gave it, and only a higher ask moves it on. On the mesh that
+        // is the whole way from where it lay. In the picture a point moves along its line of sight: there the height is the part along the normal.
+        const glm::vec3 way = x - from;
+        const float len = glm::length(way), seen = glm::dot(way, k.viewDir), along = glm::dot(way, k.areaNormal);
+        const bool picture = seen * seen > 0.99f * len * len; // (within 6 degrees of the sight, where the two agree anyway)
+        const float done = picture ? along : std::copysign(len, along);
+        if (!(std::abs(target) > std::abs(done))) return glm::vec3(0.0f);
+        const glm::vec3 dir = picture || done == 0.0f ? k.areaNormal : way / done;
+        return dir * (target - done);
     }
 };
 

@@ -33,7 +33,8 @@ struct ClayBlock final : ScreenSculpt::Rule {
         const glm::vec3 plane = k.areaCenter + n * (k.sign * k.r * 0.08f * k.s);
         const float h = glm::dot(x - plane, n);
         if (!(k.sign * h < 0.0f)) return glm::vec3(0.0f);
-        return -n * (h * w * clayPull(k.s) * d.share);
+        // A share of a dab toward a plane: what is left of the gap multiplies, so five fifths are one whole dab.
+        return -n * (h * (1.0f - std::pow(1.0f - std::min(w * clayPull(k.s), 1.0f), d.share)));
     }
 };
 

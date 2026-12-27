@@ -3,12 +3,11 @@
 //
 // A finished stroke on the picture, written onto the mesh: which points it moves and how far (ScreenSculpt::lay).
 #include "core/ScreenSculptWeights.h"
+#include "core/ScreenRules.h"
 #include "core/ScreenSculpt.h"
 #include "core/ScreenSculptAhead.h"
 #include "core/ScreenSculptCells.h"
 #include "core/ScreenSculptLeans.h"
-
-#include "core/ScreenRules.h"
 
 #include "core/ThreadPool.h"
 
