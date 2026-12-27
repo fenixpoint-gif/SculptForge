@@ -34,8 +34,9 @@ struct ClayBlock final : ScreenSculpt::Rule {
         const glm::vec3 plane = k.areaCenter + n * (k.sign * k.r * 0.08f * k.s);
         const float h = glm::dot(x - plane, n);
         if (!(k.sign * h < 0.0f)) return glm::vec3(0.0f);
-        // A share of a dab toward a plane: what is left of the gap multiplies, so five fifths are one whole dab.
-        return -n * (h * (1.0f - std::pow(1.0f - std::min(w * clayPull(k.s), 1.0f), d.share)));
+        // The share of the pull, as PlaneKernel's Clay has it: the plane rises with the surface from dab to dab, so what builds goes with the number
+        // of dabs times their pull. (What is left of the gap multiplying, 1 - (1 - pull)^share, built 3.4 times too high at a strong pull.)
+        return -n * (h * w * clayPull(k.s) * d.share);
     }
 };
 
