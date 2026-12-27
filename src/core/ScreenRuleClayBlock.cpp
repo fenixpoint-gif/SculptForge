@@ -13,8 +13,9 @@ namespace {
 
 struct ClayBlock final : ScreenSculpt::Rule {
     ClayBlock() { reach = 1.3f; } // (the square tip's corners)
-    glm::vec3 offset(const ScreenSculpt::OnMesh& d, const glm::vec3& x, const glm::vec3&) const override {
+    glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
         const PlaneKernel& k = d.kernel;
+        const glm::vec3 x = p.x;
         const glm::vec3 n = k.areaNormal;
         glm::vec3 up = PlaneKernel::flat(d.up, n);
         if (glm::length(up) < 1e-6f) up = PlaneKernel::flat(std::abs(n.x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0), n);
