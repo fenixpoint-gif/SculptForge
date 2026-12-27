@@ -16,6 +16,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -93,8 +94,9 @@ struct Stamp {
 glm::vec3 topOf(const glm::mat4& back, float angle) { return glm::vec3(back * glm::vec4(-std::sin(angle), std::cos(angle), 0.0f, 0.0f)); }
 
 struct Result {
-    float high = 0, wide = 0, apart = 0;
-    size_t turned = 0, turnedToday = 0;
+    float high = 0, wide = 0, apart = 0, most99 = 0; // of today's height; its area; the farthest apart at one point, and at 99 of 100, of today's height
+    float itself = 0, itself99 = 0;                  // ... of today's brush against itself, laid a little elsewhere: nobody can come nearer than that
+    size_t turned = 0, turnedToday = 0, turnedItself = 0, touched = 0; // triangles
 };
 
 Result compare(const Case& c) {
@@ -111,7 +113,7 @@ Result compare(const Case& c) {
     }
     ours.recomputeAllNormals();
     const Mesh was = ours;
-    Mesh today = ours;
+    Mesh today = ours, beside = ours;
     ScreenSculpt::View v;
     const float tilt = glm::radians(c.tilt);
     const glm::vec3 eye = (n * std::cos(tilt) + up * std::sin(tilt)) * 3.0f;
@@ -150,33 +152,38 @@ Result compare(const Case& c) {
     }
     CHECK(!stamps.empty());
 
-    BVH ourTree, todayTree;
-    ourTree.build(ours), todayTree.build(today);
-    Sculptor our, by;
+    // Beside: half a pixel, as far as a place on the picture is known; ten strokes 0.4 of a step along the stroke (Roll has no steps).
+    const glm::vec2 over = c.strokes == 1 || c.kind == Kind::Roll ? glm::vec2(0.35f) : way / glm::length(way) * (0.4f * 0.15f * r);
+    BVH ourTree, todayTree, besideTree;
+    ourTree.build(ours), todayTree.build(today), besideTree.build(beside);
+    Sculptor our, by, byBeside;
+    const auto onMesh = [&](Mesh& m, BVH& tree, Sculptor& sc, const Stamp& s, glm::vec2 at) {
+        const glm::vec2 ndc = at / float(kSize) * 2.0f - 1.0f;
+        const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(ndc.x / v.proj[0][0], ndc.y / v.proj[1][1], -1.0f, 0.0f)));
+        RayHit hit;
+        if (!tree.raycast(m, eye, ray, hit)) return;
+        DabParams p;
+        p.center = eye + ray * hit.t, p.viewDir = ray, p.radius = r / px * -(v.view * glm::vec4(p.center, 1.0f)).z, p.strength = c.strength, p.invert = c.invert;
+        p.alpha = s.alpha.get(), p.focal = s.focal, p.alphaWidth = s.width;
+        p.alphaUp = topOf(back, s.angle);
+        p.stencil.stencil = s.stencil.get(), p.stencil.viewProj = v.proj * v.view;
+        sc.dab(m, tree, c.brush, p, Symmetry{false, false, false});
+    };
     ScreenSculpt::Scratch scratch;
     for (int stroke = 0; stroke < c.strokes; ++stroke) {
         ScreenSculpt pic; // (a fresh picture for each, as in the app)
         CHECK(pic.begin(v, depthOf(ours, v)));
         CHECK(by.beginStroke(today, "Sculpt"));
+        CHECK(byBeside.beginStroke(beside, "Sculpt"));
         for (const Stamp& s : stamps) {
             ScreenSculpt::Dab d;
             d.x = s.at.x, d.y = s.at.y, d.radius = r, d.strength = c.strength, d.brush = c.brush, d.invert = c.invert;
             d.focal = s.focal;
             if (!c.plain) shapeDab(d, {s.alpha, topOf(back, s.angle), s.width, s.stencil, v.proj * v.view, 1.0f}, float(kSize));
             pic.dab(d);
-
-            const glm::vec2 ndc = s.at / float(kSize) * 2.0f - 1.0f;
-            const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(ndc.x / v.proj[0][0], ndc.y / v.proj[1][1], -1.0f, 0.0f)));
-            RayHit hit;
-            if (!todayTree.raycast(today, eye, ray, hit)) continue;
-            DabParams p;
-            p.center = eye + ray * hit.t, p.viewDir = ray, p.radius = r / px * -(v.view * glm::vec4(p.center, 1.0f)).z, p.strength = c.strength, p.invert = c.invert;
-            p.alpha = s.alpha.get(), p.focal = s.focal, p.alphaWidth = s.width;
-            p.alphaUp = topOf(back, s.angle);
-            p.stencil.stencil = s.stencil.get(), p.stencil.viewProj = v.proj * v.view;
-            by.dab(today, todayTree, c.brush, p, Symmetry{false, false, false});
+            onMesh(today, todayTree, by, s, s.at), onMesh(beside, besideTree, byBeside, s, s.at + over);
         }
-        by.endStroke();
+        by.endStroke(), byBeside.endStroke();
         std::vector<uint32_t> points;
         std::vector<glm::vec3> moves;
         pic.lay(ours, scratch, points, moves);
@@ -188,23 +195,33 @@ Result compare(const Case& c) {
 
     Result out;
     float top = 0.0f, topToday = 0.0f, area = 0.0f, areaToday = 0.0f;
-    const auto height = [&](const Mesh& m, size_t i) { return glm::dot(m.positions[i] - was.positions[i], n) * (c.invert ? -1.0f : 1.0f); };
+    const auto height = [&](const Mesh& m, size_t i) { return glm::dot(m.positions[i] - was.positions[i], n) * (c.invert != (c.brush == BrushType::Crease) ? -1.0f : 1.0f); }; // (Crease carves)
     for (size_t i = 0; i < was.positions.size(); ++i) top = std::max(top, height(ours, i)), topToday = std::max(topToday, height(today, i));
     CHECK(topToday > 0.01f * kRadius);
+    std::vector<float> off, offItself;
     for (size_t i = 0; i < was.positions.size(); ++i) {
         area += height(ours, i) > 0.1f * topToday, areaToday += height(today, i) > 0.1f * topToday;
-        out.apart = std::max(out.apart, glm::distance(ours.positions[i], today.positions[i]) / topToday);
+        if (today.positions[i] == was.positions[i] && ours.positions[i] == was.positions[i]) continue;
+        off.push_back(glm::distance(ours.positions[i], today.positions[i]) / topToday), offItself.push_back(glm::distance(beside.positions[i], today.positions[i]) / topToday);
     }
+    const auto most = [](std::vector<float>& all, float share) {
+        const auto at = all.begin() + std::ptrdiff_t(float(all.size() - 1) * share);
+        std::nth_element(all.begin(), at, all.end());
+        return *at;
+    };
+    CHECK(!off.empty());
+    out.apart = most(off, 1.0f), out.most99 = most(off, 0.99f), out.itself = most(offItself, 1.0f), out.itself99 = most(offItself, 0.99f);
     out.high = top / topToday, out.wide = area / std::max(areaToday, 1.0f);
     for (const glm::uvec3& t : was.triangles) {
         const auto normal = [&](const Mesh& m) { return glm::cross(m.positions[t.y] - m.positions[t.x], m.positions[t.z] - m.positions[t.x]); };
         const glm::vec3 before = normal(was);
-        out.turned += glm::dot(before, normal(ours)) < 0.0f, out.turnedToday += glm::dot(before, normal(today)) < 0.0f;
+        out.turned += glm::dot(before, normal(ours)) < 0.0f, out.turnedToday += glm::dot(before, normal(today)) < 0.0f, out.turnedItself += glm::dot(before, normal(beside)) < 0.0f;
+        out.touched += normal(today) != before;
     }
     static const char* const kKinds[] = {"alpha", "stencil", "both", "roll"};
-    std::printf("  %-8s %-7s %-6s %2.0f deg %s %3.0f %2d strokes: height %.3f, area %.3f, apart %.3f | turned %zu (%zu) | %.3f radii\n", brushName(c.brush), kKinds[int(c.kind)],
+    std::printf("  %-8s %-7s %-6s %2.0f deg %s %3.0f %2d strokes: height %.3f, area %.3f, apart %.3f, p99 %.3f (today beside itself %.3f, %.3f) | turned %zu (%zu, %zu) of %zu | %.3f radii\n", brushName(c.brush), kKinds[int(c.kind)],
                 c.folds == kRim ? "rim" : c.folds < 0.0f ? "level" : "folds", double(c.tilt), c.invert ? "carved" : "raised", double(c.strength * 100.0f), c.strokes, double(out.high), double(out.wide),
-                double(out.apart), out.turned, out.turnedToday, double(topToday / kRadius));
+                double(out.apart), double(out.most99), double(out.itself), double(out.itself99), out.turned, out.turnedToday, out.turnedItself, out.touched, double(topToday / kRadius));
     std::fflush(stdout);
     return out;
 }
@@ -213,8 +230,10 @@ void sameAsToday(const Case& c) {
     const Result r = compare(c);
     CHECK(std::abs(r.high - 1.0f) < 0.08f);
     CHECK(std::abs(r.wide - 1.0f) < 0.08f);
-    if (c.strokes == 1) CHECK(r.apart < 0.15f);
-    CHECK(r.turned <= r.turnedToday);
+    // (Roll's tiles are cut off hard at their edge: a point half a pixel over it stands or doesn't, today as well.)
+    CHECK(r.apart < std::max(0.15f, 1.25f * r.itself));
+    CHECK(r.most99 < std::max(0.08f, 1.25f * r.itself99));
+    CHECK(r.turned <= std::max(r.turnedToday, r.turnedItself) + r.touched / 10000);
 }
 
 void rows(Kind kind) {
