@@ -107,7 +107,7 @@ void ScreenSculpt::beginOn(const ScreenSculpt& b) {
         others_.emplace_back(l.mesh.kernel.center, l.mesh.reach());
         if (b.twice_) others_.emplace_back(b.copy_.point(l.mesh.kernel.center), l.mesh.reach());
     }
-    if (ground_) ground_->first.clear(), ground_->notes.clear(), ground_->was.clear(), ground_->wasNrm.clear(), ground_->strokes.push_back(ground_->past.size()), ground_->twice = false, ground_->listRadius = 0.0f; // (mirror() again, if this one has an image)
+    if (ground_) ground_->first.clear(), ground_->notes.clear(), ground_->most.clear(), ground_->was.clear(), ground_->wasNrm.clear(), ground_->strokes.push_back(ground_->past.size()), ground_->twice = false, ground_->listRadius = 0.0f; // (mirror() again, if this one has an image)
     // (The stroke before may be moving the mesh meanwhile: nothing is asked of it, and this stroke is done again at the lay.)
     if (ground_ && ground_->asked) ground_->asked->of = {}, ground_->asked->ofImage = {}, doubt();
     if (b.roams_) { // (the grid is laid anew, for this stroke's brush: the first picture and all the dabs since say where everything is)
@@ -365,7 +365,7 @@ size_t ScreenSculpt::groundBytes() const {
     if (!ground_) return 0;
     const Ground& g = *ground_;
     const auto of = [](const auto& v) { return v.capacity() * sizeof(v[0]); };
-    return of(g.pos) + of(g.nrm) + of(g.first) + of(g.leans) + of(g.who) + of(g.weights) + of(g.notes) + of(g.edges) + of(g.list) + of(g.once) + of(g.seen) + of(g.past) + of(g.images) + of(g.twin) + of(g.others) + of(g.otherLeans);
+    return of(g.pos) + of(g.nrm) + of(g.first) + of(g.leans) + of(g.who) + of(g.weights) + of(g.notes) + of(g.most) + of(g.edges) + of(g.list) + of(g.once) + of(g.seen) + of(g.past) + of(g.images) + of(g.twin) + of(g.others) + of(g.otherLeans);
 }
 
 bool ScreenSculpt::grounded(const Dab& d) const {
@@ -489,6 +489,7 @@ bool ScreenSculpt::dab(const Dab& asked) {
         p.strokeDelta = laid_.empty() ? glm::vec3(0.0f) : p.center - laid_.back().mesh.kernel.center;
         const glm::vec3 n = glm::normalize(turn * glm::vec3(-lean, 1.0f - glm::dot(lean, ray)));
         l.mesh = {PlaneKernel::forDab(d.brush, p, n, inMesh(d.x + mx / sum, d.y + my / sum, sz / sum)), d.share, rule, glm::normalize(turn[1])};
+        l.mesh.capped = !d.accumulate;
         l.mesh.ray = ortho_ ? p.viewDir : glm::normalize(p.center - glm::vec3(back_[3]));
         lap(0);
         if (ground_) {

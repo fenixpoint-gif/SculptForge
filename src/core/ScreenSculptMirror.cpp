@@ -383,6 +383,7 @@ bool ScreenSculpt::roamingDab(const Dab& asked, Laid* only) {
     Laid l;
     l.held = d.rule, l.brush = d.brush, l.x = d.x, l.y = d.y, l.r = r, l.at = at, l.invR = 1.0f / r, l.focal = d.focal, l.share = d.share, l.sign = d.invert ? -1.0f : 1.0f;
     l.mesh = {PlaneKernel::forDab(d.brush, p, -p.viewDir, p.center), d.share, d.rule ? d.rule.get() : ruleOf(d.brush), glm::normalize(turn[1])};
+    l.mesh.capped = !d.accumulate;
     l.mesh.ray = ray;
     PlaneKernel& k = l.mesh.kernel;
     const auto fromGrid = [&] {

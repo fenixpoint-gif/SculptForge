@@ -117,14 +117,26 @@ void ScreenSculpt::OnMesh::remember(Point& p, const Image* image) const {
 bool ScreenSculpt::OnMesh::take(Point& p, bool normals, const glm::vec3& leans, const Image* image) const {
     remember(p, image);
     glm::vec3 by(0.0f);
+    if (capped && std::isnan(p.begun.x)) p.begun = p.x;
     const Point was = p;
-    const bool in = offset(p, image, by), held = normals && leans != glm::vec3(0.0f), other = normals && image && image->leans != glm::vec3(0.0f);
+    // Accumulate off: the move is cut so that the point ends within the strongest whole dab's move of where the stroke found it. (A dab's share is no dab.)
+    const auto cap = [&](Point& q, glm::vec3& move) {
+        if (!capped || move == glm::vec3(0.0f) || !(share > 0.0f)) return;
+        q.most = std::max(q.most, glm::length(move) / share);
+        const glm::vec3 net = q.x + move - q.begun;
+        if (const float len = glm::length(net); len > q.most) move = q.begun + net * (q.most / len) - q.x;
+    };
+    const bool in = offset(p, image, by);
+    cap(p, by);
+    const bool held = normals && leans != glm::vec3(0.0f), other = normals && image && image->leans != glm::vec3(0.0f);
     if (!in && !held && !other) return false;
     if (normals) {
         const auto of = [&](Point q, const Image* m) { // (a rule's note is the point's own, not the places' beside it)
             q.note = was.note;
             glm::vec3 there;
-            return offset(q, m, there) ? there : glm::vec3(0.0f);
+            if (!offset(q, m, there)) return glm::vec3(0.0f);
+            cap(q, there);
+            return there;
         };
         glm::vec3 t1, t2, more(0.0f), moreOther(0.0f);
         PlaneKernel::tangents(p.normal, t1, t2);
@@ -141,7 +153,7 @@ bool ScreenSculpt::OnMesh::take(Point& p, bool normals, const glm::vec3& leans, 
         }
         const auto carried = [&](const glm::vec3& t) { // (the move a little further on, against the move here)
             Point q = was;
-            q.x += t * step, q.from += t * step;
+            q.x += t * step, q.from += t * step, q.begun += t * step;
             const glm::vec3 there = t + (of(q, image) - by) / step + more * glm::dot(leans, t);
             return other ? there + moreOther * glm::dot(image->leans, t) : there;
         };
@@ -162,7 +174,7 @@ bool ScreenSculpt::OnMesh::carry(Point& p, float kexp, const glm::vec3& leans, c
     if (others && uneven) there = kernel, there.areaNormal = otherNormal, there.areaCenter = otherCenter;
     const PlaneKernel& far = uneven ? there : kernel;
     remember(p, image);
-    if (rule || (sheetShifts(kernel) && (farBehind > 0.0f || (others && uneven && otherFarBehind > 0.0f))) || (kernel.type == BrushType::Clay && ((mine && kernel.byStart(p.from) > 0.0f) || (others && far.byStart(image->copy->point(p.from)) > 0.0f))))
+    if (capped || rule || (sheetShifts(kernel) && (farBehind > 0.0f || (others && uneven && otherFarBehind > 0.0f))) || (kernel.type == BrushType::Clay && ((mine && kernel.byStart(p.from) > 0.0f) || (others && far.byStart(image->copy->point(p.from)) > 0.0f))))
         return take(p, true, leans, image);
     glm::vec3 a, c, by(0.0f), d1(0.0f), d2(0.0f);
     bool in = false;
@@ -245,7 +257,7 @@ std::vector<ScreenSculpt::OnMesh> ScreenSculpt::onMesh(const Mesh* mesh, Scratch
             for (size_t i = b; i < e; ++i)
                 if (const uint32_t v = twins ? std::min(reached[i], twins->at(*mesh, reached[i])) : reached[i]; scattered(v, one)) parts[b / kPart].push_back(v);
         }, kPart);
-        g.pos.clear(), g.nrm.clear(), g.who.clear(), g.was.clear(), g.wasNrm.clear();
+        g.pos.clear(), g.nrm.clear(), g.who.clear(), g.most.clear(), g.was.clear(), g.wasNrm.clear();
         const auto put = [&](uint32_t v) { g.pos.push_back(mesh->positions[v]), g.nrm.push_back(mesh->normals[v]), g.who.push_back(v); };
         if (!twins) {
             for (const auto& part : parts)
@@ -626,7 +638,7 @@ bool ScreenSculpt::goOnWith(Points& points, const Dab& brush) {
     // (The picture they are looked up in and all the dabs since are the old ones', which no other stroke looks at from here on.)
     Ground& g = *ground_;
     g.seen = std::move(had->seen), g.past = std::move(had->past), g.images = std::move(had->images), g.held = std::move(had->held), g.strokes = std::move(had->strokes);
-    g.first.clear(), g.notes.clear(), g.was.clear(), g.wasNrm.clear(), g.listRadius = 0.0f;
+    g.first.clear(), g.notes.clear(), g.most.clear(), g.was.clear(), g.wasNrm.clear(), g.listRadius = 0.0f;
     points = {};
     planned_ = true, doubted_ = false;
     return true;
@@ -695,7 +707,7 @@ void ScreenSculpt::gather(const glm::vec3& center, float reach, uint32_t step) {
         }
     }
     Ground& g = a.near;
-    g.who.clear(), g.pos.clear(), g.nrm.clear(), g.was.clear(), g.wasNrm.clear(), g.listRadius = 0.0f;
+    g.who.clear(), g.pos.clear(), g.nrm.clear(), g.most.clear(), g.was.clear(), g.wasNrm.clear(), g.listRadius = 0.0f;
     const bool weighs = picker_->weighs();
     std::vector<float> weights = std::move(g.weights), others = std::move(g.others);
     std::vector<glm::vec3> leans = std::move(g.leans), otherLeans = std::move(g.otherLeans);
@@ -1103,15 +1115,18 @@ void ScreenSculpt::moveGround(Ground& g, const OnMesh& d) {
     const float kexp = std::exp2(2.0f * std::clamp(d.kernel.focal, -1.0f, 1.0f));
     const std::vector<uint32_t>& near = g.near(d.kernel.center, d.reach(), true);
     if (g.was.size() != g.pos.size()) g.was = g.pos, g.wasNrm = g.nrm; // (before the first move: planeOn judges thin Parts by these)
+    if (d.capped && g.most.size() != g.pos.size()) g.most.assign(g.pos.size(), 0.0f);
     poolFor(near.size(), [&](size_t b, size_t e) {
         for (size_t n = b; n < e; ++n) {
             const uint32_t i = near[n];
             const glm::vec3 lean = g.leans.empty() ? glm::vec3(0.0f) : g.leans[i];
             Point p{g.pos[i], g.first.empty() ? Point{}.from : g.first[i], g.nrm[i], g.weights.empty() ? 1.0f : g.weights[i], g.who[i], g.notes.empty() ? 0.0f : g.notes[i]};
             const OnMesh::Image image{&g.copy, g.others.empty() ? p.weight : g.others[i], g.otherLeans.empty() ? lean : g.otherLeans[i]};
+            if (d.capped) p.begun = g.was[i], p.most = g.most[i];
             const glm::vec3 normal = p.normal;
             const bool carried = d.carry(p, kexp, lean, g.twice ? &image : nullptr);
             if (!g.first.empty()) g.first[i] = p.from;
+            if (d.capped) g.most[i] = p.most;
             if (!carried && p.normal == normal) continue;
             g.pos[i] = p.x, g.nrm[i] = p.normal;
             if (!g.notes.empty()) g.notes[i] = p.note;
@@ -1131,7 +1146,8 @@ void ScreenSculpt::lay(const Mesh& mesh, Scratch& scratch, std::vector<uint32_t>
     std::vector<OnMesh> dabs = onMesh(nullptr, nullptr);
     way.reads(dabs);
     const bool clay = std::any_of(dabs.begin(), dabs.end(), [](const OnMesh& d) { return !d.rule && d.kernel.type == BrushType::Clay; });
-    if (ahead && planned() && ahead->dabs() > 0 && ahead->dabs() <= dabs.size() && ahead->images(image())) { // (settled: the dabs it has been given are these, to the bit)
+    const bool capped = std::any_of(dabs.begin(), dabs.end(), [](const OnMesh& d) { return d.capped; }); // (lays ahead keep no `most`)
+    if (ahead && !capped && planned() && ahead->dabs() > 0 && ahead->dabs() <= dabs.size() && ahead->images(image())) { // (settled: the dabs it has been given are these, to the bit)
         const size_t before = ahead->dabs();
         ahead->add(dabs, scratch.stopped);
         if (scratch.stopped && scratch.stopped()) return;

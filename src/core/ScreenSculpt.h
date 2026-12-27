@@ -51,6 +51,7 @@ public:
         BrushType brush = BrushType::Standard;
         std::shared_ptr<const Rule> rule; // a brush made of data (a recipe): in place of the brush's formula, held until the stroke is gone. Null: ruleOf(brush)
         bool invert = false;
+        bool accumulate = true;   // false: a point ends within the strongest whole dab's move of its place as the stroke began (as Sculptor::capToSingleDab)
         std::optional<glm::vec3> touch; // where it touches the model, where that is known already (tests)
     };
     // Each point of a mesh and the one at its mirror image, by their numbers: the same through all that both sides are given alike. Made once, away from the pen (a
@@ -212,6 +213,9 @@ public:
         float weight = 1.0f;                 // of every dab's move (Scratch::weights)
         uint32_t index = kNoPoint;           // the mesh's point; kNoPoint: a pixel's
         mutable float note = 0.0f;           // for a Rule that `remembers`: its own, from dab to dab through the stroke, 0 at first
+        // Capped dabs (Accumulate off) alone, set by take(): the place as the stroke began (not a number: here) and the strongest whole dab's move so far.
+        glm::vec3 begun{std::numeric_limits<float>::quiet_NaN()};
+        float most = 0.0f;
     };
     struct OnMesh {
         PlaneKernel kernel;
@@ -252,6 +256,7 @@ public:
         // On a sheet, how far behind the near wall the far one lies, by as much as the plane took the facing side's: Clay, which pulls to a plane, would
         // bring both walls onto one; it takes a far point's height from that much further forward. 0 on a thick body.
         float farBehind = 0.0f;
+        bool capped = false; // Accumulate off (Dab::accumulate): take() holds a point to the strongest whole dab's move
         float sheet = 0.0f; // (tests: how much of a sheet the two sides make, whatever 'held' says)
         float otherFarBehind = 0.0f; // (the image's, on its own plane)
     };
@@ -456,6 +461,7 @@ private:
         std::vector<uint32_t> who;                     // their numbers
         std::vector<glm::vec3> was, wasNrm;            // pos and nrm as the stroke's start found them; empty: no dab has moved any yet
         std::vector<float> weights, notes, edges;
+        std::vector<float> most; // Point::most, once a capped dab has moved them
         size_t of = 0;                        // the mesh's points
         size_t dense = 0, each = 1, thin = 1; // the first `dense` of them are one of `each`, all in a ball round the brush; the others one of `thin`
         glm::vec3 denseAt{0.0f};
