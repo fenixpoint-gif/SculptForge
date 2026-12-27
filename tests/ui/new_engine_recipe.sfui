@@ -12,22 +12,22 @@ run brush_use name="Stone Carve"
 wait 0.2
 stroke 0.45 0.45 0.55 0.5 0.3
 wait_idle
-expect_not "this brush"
-expect_not "a brush option"
-expect_not "strong stroke"
+expect_no_text "as before: this brush"
+expect_no_text "as before: a brush option"
+expect_no_text "as before: strong stroke"
 shot 01-taken
 run brush_use name="Clay Drag"
 wait 0.2
 stroke 0.45 0.55 0.55 0.6 0.3
 wait_idle
-expect "this brush"
+expect_text "as before: this brush"
 shot 02-not-taken
 run brush_use name="Stone Carve"
 run mask_all
 wait 0.2
 stroke 0.45 0.45 0.55 0.5 0.3
 wait_idle
-expect "a mask"
+expect_text "as before: a mask"
 shot 03-masked
 # every stroke is one the undo takes back to the bit
 undo_all
