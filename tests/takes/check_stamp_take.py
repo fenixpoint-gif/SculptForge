@@ -121,7 +121,11 @@ for name, *_ in CASES:
         if some:
             span = [(min(start[3 * i + k] for i in some), sum(start[3 * i + k] for i in some) / len(some), max(start[3 * i + k] for i in some)) for k in range(3)]
             print(f"    {what}: {len(some)} points, " + ", ".join(f"{'xyz'[k]} {lo:.3f} | {mid:.3f} | {hi:.3f}" for k, (lo, mid, hi) in enumerate(span)))
-    if not 0.92 * min(high_today, high_itself) < high < 1.08 * max(high_today, high_itself) or p99 > max(0.15, 1.25 * own99):
+    # Never higher than today's. Not lower either; for Roll without its highest hundredth: where two tiles meet, a few points get both or one, by a
+    # fraction of a pixel (today's brush half a pixel over is as far from itself there).
+    low, low_today, low_itself = (line(sorted(m for m in u if m), 0.99) if name.startswith("roll") else max(u) for u in (up, up_today, up_itself))
+    print(f"    height without the seams: {low / low_today:.3f} of today's ({low_itself / low_today:.3f})")
+    if high > 1.08 * max(high_today, high_itself) or low < 0.92 * min(low_today, low_itself) or p99 > max(0.15, 1.25 * own99):
         fails.append(f"{name}: not the stroke the brush on the mesh leaves")
 for f in fails:
     print("FAIL", f)
