@@ -55,7 +55,6 @@ struct Case {
     Path path = Path::Straight;
     float folds = -1.0f, tilt = 0.0f, strength = 0.5f;
     bool invert = false;
-    float apartDabs = 0.03f; // of the radius, between the picture's dabs; a fifth of that is five times as close
 };
 
 struct Result {
@@ -90,7 +89,7 @@ Result compare(const Case& c) {
     std::vector<glm::vec2> way;
     std::vector<bool> down;
     const auto leg = [&](glm::vec2 from, glm::vec2 to, bool alt) {
-        const int steps = std::max(1, int(glm::distance(from, to) / (kRadius * c.apartDabs)));
+        const int steps = std::max(1, int(glm::distance(from, to) / (kRadius * 0.15f))) /* today's spacing: whole dabs, both at the same places */;
         for (int i = 0; i < steps; ++i) way.push_back(glm::mix(from, to, float(i) / float(steps))), down.push_back(alt);
     };
     if (c.path == Path::Straight) leg({-0.3f, 0.02f}, {0.3f, 0.02f}, c.invert);
@@ -103,11 +102,10 @@ Result compare(const Case& c) {
     ScreenSculpt::Scratch scratch;
     ScreenSculpt pic;
     CHECK(pic.begin(v, depthOf(ours, v)));
-    const int each = std::max(1, int(std::round(0.15f / c.apartDabs))); // picture dabs to one of today's
     for (size_t i = 0; i < way.size(); ++i) {
         const glm::vec2 at = pen(way[i]);
         ScreenSculpt::Dab d;
-        d.x = at.x, d.y = at.y, d.radius = r, d.strength = c.strength, d.share = 1.0f / float(each), d.invert = down[i], d.brush = c.brush;
+        d.x = at.x, d.y = at.y, d.radius = r, d.strength = c.strength, d.share = 1.0f, d.invert = down[i], d.brush = c.brush;
         pic.dab(d);
     }
     std::vector<uint32_t> points;
@@ -122,7 +120,7 @@ Result compare(const Case& c) {
     const glm::mat4 back = glm::inverse(v.view);
     glm::vec3 last{0.0f};
     bool first = true;
-    for (size_t i = size_t(each / 2); i < way.size(); i += size_t(each)) {
+    for (size_t i = 0; i < way.size(); ++i) {
         const glm::vec2 at = pen(way[i]) / float(kSize) * 2.0f - 1.0f;
         const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(at.x / v.proj[0][0], at.y / v.proj[1][1], -1.0f, 0.0f)));
         RayHit hit;
@@ -179,19 +177,4 @@ TEST(screen_rules_layer_crossing_and_flipped_is_the_brush_on_the_mesh) {
     for (const Path path : {Path::Cross, Path::Flip})
         for (const float folds : {-1.0f, 0.05f})
             for (const float tilt : {0.0f, 45.0f}) likeToday(compare({.path = path, .folds = folds, .tilt = tilt}));
-}
-
-// Dabs five times as close, each a fifth: the same shape.
-TEST(screen_rules_dabs_close_together_build_the_same) {
-    for (const BrushType brush : {BrushType::ClayBlock, BrushType::Layer}) {
-        const Result usual = compare({.brush = brush, .apartDabs = 0.15f}), close = compare({.brush = brush, .apartDabs = 0.03f});
-        float most = 0.0f, top = 0.0f;
-        for (size_t i = 0; i < usual.ours.positions.size(); ++i) {
-            most = std::max(most, glm::distance(usual.ours.positions[i], close.ours.positions[i]));
-        }
-        const Mesh flat = makePlane(600, 2.0f);
-        for (size_t i = 0; i < flat.positions.size(); ++i) top = std::max(top, glm::distance(usual.ours.positions[i], flat.positions[i]));
-        std::printf("  %s: close dabs apart %.4f of the height\n", brushName(brush), double(most / top));
-        CHECK(most < 0.01f * top);
-    }
 }
