@@ -101,6 +101,30 @@ Result compare(const Case& c) {
     else if (c.path == Path::Flip) leg({-0.3f, 0.02f}, {0.3f, 0.02f}, false), leg({0.3f, 0.02f}, {-0.3f, 0.02f}, true);
     else leg({-0.25f, -0.15f}, {0.25f, 0.15f}, c.invert), leg({0.25f, 0.15f}, {0.25f, -0.15f}, c.invert), leg({0.25f, -0.15f}, {-0.25f, 0.15f}, c.invert);
 
+    // Today's brush on a mesh, the pen `aside` of its way, in pixels.
+    const auto play = [&](Sculptor& sc, Mesh& m, BVH& tree, const glm::vec2& aside) {
+        CHECK(sc.beginStroke(m, "Sculpt"));
+        const glm::mat4 back = glm::inverse(v.view);
+        glm::vec3 last{0.0f};
+        bool first = true;
+        PickSmoother steady;
+        for (size_t i = 0; i < way.size(); ++i) {
+            const glm::vec2 at = pen(way[i]) + aside;
+            DabPickFrom f;
+            f.camera = cam, f.canvas = glm::vec4(0.0f, 0.0f, float(kSize), float(kSize));
+            f.x = at.x, f.y = float(kSize) - at.y, f.radiusPx = r;
+            DabParams p;
+            const auto cast = [&](const glm::vec3& o, const glm::vec3& d, bool culling, RayHit& h) { return tree.raycast(m, o, d, h, culling); };
+            if (!pickDabAgain(f, cast, c.smoother ? &steady : nullptr, p)) continue;
+            if (!c.axis) p.viewDir = glm::normalize(p.center - cam.position()); // (the pen's line of sight)
+            p.strength = c.strength, p.invert = down[i];
+            p.alphaUp = glm::normalize(glm::vec3(back * glm::vec4(0, 1, 0, 0)));
+            p.strokeDelta = first ? glm::vec3(0.0f) : p.center - last;
+            first = false, last = p.center;
+            sc.dab(m, tree, c.brush, p, Symmetry{false, false, false});
+        }
+        sc.endStroke();
+    };
     BVH ourTree, todayTree;
     ourTree.build(ours), todayTree.build(today);
     Sculptor our, by;
@@ -122,27 +146,7 @@ Result compare(const Case& c) {
     our.moveVertices(ours, ourTree, points, moves);
     our.endStroke();
 
-    CHECK(by.beginStroke(today, "Sculpt"));
-    const glm::mat4 back = glm::inverse(v.view);
-    glm::vec3 last{0.0f};
-    bool first = true;
-    PickSmoother steady;
-    for (size_t i = 0; i < way.size(); ++i) {
-        const glm::vec2 at = pen(way[i]);
-        DabPickFrom f;
-        f.camera = cam, f.canvas = glm::vec4(0.0f, 0.0f, float(kSize), float(kSize));
-        f.x = at.x, f.y = float(kSize) - at.y, f.radiusPx = r;
-        DabParams p;
-        const auto cast = [&](const glm::vec3& o, const glm::vec3& d, bool culling, RayHit& h) { return todayTree.raycast(today, o, d, h, culling); };
-        if (!pickDabAgain(f, cast, c.smoother ? &steady : nullptr, p)) continue;
-        if (!c.axis) p.viewDir = glm::normalize(p.center - cam.position()); // (the pen's line of sight)
-        p.strength = c.strength, p.invert = down[i];
-        p.alphaUp = glm::normalize(glm::vec3(back * glm::vec4(0, 1, 0, 0)));
-        p.strokeDelta = first ? glm::vec3(0.0f) : p.center - last;
-        first = false, last = p.center;
-        by.dab(today, todayTree, c.brush, p, Symmetry{false, false, false});
-    }
-    by.endStroke();
+    play(by, today, todayTree, glm::vec2(0.0f));
 
     Result out;
     { // the same dabs over every point once more, to see how far each one moves it
@@ -170,6 +174,20 @@ Result compare(const Case& c) {
     for (const glm::uvec3& t : was.triangles) {
         const auto normal = [&](const Mesh& m) { return glm::cross(m.positions[t.y] - m.positions[t.x], m.positions[t.z] - m.positions[t.x]); };
         out.turned += glm::dot(normal(was), normal(ours)) < 0.0f, out.turnedToday += glm::dot(normal(was), normal(today)) < 0.0f;
+    }
+    // Today's own count moves with a hair's difference in the pick: the bar is the most of five plays, as it is and half a pixel aside four ways.
+    for (const glm::vec2 aside : {glm::vec2(0.5f, 0.0f), glm::vec2(-0.5f, 0.0f), glm::vec2(0.0f, 0.5f), glm::vec2(0.0f, -0.5f)}) {
+        Mesh other = was;
+        BVH tree;
+        tree.build(other);
+        Sculptor sc;
+        play(sc, other, tree, aside);
+        size_t turned = 0;
+        for (const glm::uvec3& t : was.triangles) {
+            const auto normal = [&](const Mesh& m) { return glm::cross(m.positions[t.y] - m.positions[t.x], m.positions[t.z] - m.positions[t.x]); };
+            turned += glm::dot(normal(was), normal(other)) < 0.0f;
+        }
+        out.turnedToday = std::max(out.turnedToday, turned);
     }
     std::printf("  g%zu a%d s%d %-10s %-8s %-7s %2.0f deg %3.0f: height %.3f, area %.3f, apart %.3f | turned %zu (%zu)\n", c.ground, int(c.axis), int(c.smoother), brushName(c.brush),
                 c.path == Path::Straight ? "straight" : c.path == Path::Cross ? "cross" : "flip", c.folds < 0 ? "level" : "leaning", double(c.tilt), double(c.strength * 100.0f),
