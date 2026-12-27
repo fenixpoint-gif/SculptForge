@@ -61,7 +61,8 @@ struct Shaped final : ScreenSculpt::Rule {
 
 float ScreenAlpha::reach() const { return shaped() ? kAlphaReach : 1.0f; }
 
-bool ScreenAlpha::takes(BrushType brush) { return ScreenSculpt::takes(brush) && !ScreenSculpt::ruleOf(brush); }
+// Clay stays with the mesh: at a rim, under the Stencil, it lies up to 0.3 of its height beside the brush there (elsewhere as near as half a pixel).
+bool ScreenAlpha::takes(BrushType brush) { return ScreenSculpt::takes(brush) && !ScreenSculpt::ruleOf(brush) && brush != BrushType::Clay; }
 
 glm::vec4 ScreenAlpha::lie(const glm::vec3& normal, float points) const { return glm::vec4(upOn(up, normal), std::sqrt(kPi / std::max(points, 1.0f))); }
 

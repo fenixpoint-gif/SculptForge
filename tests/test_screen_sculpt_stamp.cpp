@@ -288,8 +288,9 @@ TEST(screen_sculpt_roll_is_the_brush_on_the_mesh) { rows(Kind::Roll); }
 TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
     for (const BrushType brush : {BrushType::Clay, BrushType::Flatten, BrushType::Crease}) sameAsToday({.kind = Kind::Alpha, .folds = 0.05f, .brush = brush});
     sameAsToday({.kind = Kind::Both});
-    for (const Kind kind : {Kind::Alpha, Kind::Stencil}) { // (Clay's plane goes by the pen's place, so it shows first where that is off)
-        for (const float folds : {kLevel, kRim}) sameAsToday({.kind = kind, .folds = folds, .brush = BrushType::Clay});
+    CHECK(!ScreenAlpha::takes(BrushType::Clay)); // (at a rim it isn't as today: only compared elsewhere)
+    for (const Kind kind : {Kind::Alpha, Kind::Stencil}) {
+        sameAsToday({.kind = kind, .brush = BrushType::Clay});
         sameAsToday({.kind = kind, .folds = 0.05f, .strength = 1.0f, .brush = BrushType::Clay});
         sameAsToday({.kind = kind, .folds = 0.05f, .tilt = 45.0f, .brush = BrushType::Clay, .invert = true});
         sameAsToday({.kind = kind, .strokes = 10, .brush = BrushType::Clay});
