@@ -25,10 +25,10 @@ struct Layer final : ScreenSculpt::Rule {
         const glm::vec3 way = p.x - p.from;
         const float done = pixel ? glm::dot(way, k.areaNormal) : p.note;
         if (!(std::abs(target) > std::abs(done))) return glm::vec3(0.0f);
-        // The first direction is read off the way the point has gone. A way too short for the numbers (the falloff's edge) says nothing: the
-        // normal of now, then. (way / done there was any vector at all: turned and stretched triangles.)
+        // The first direction is read off the way the point has gone. Today's brush takes it from the first dab that reaches the point, which is at
+        // the falloff's edge and moves it next to nothing: read any way that is well above a float's step. A shorter one says nothing: the normal of now.
         const float len = glm::length(way);
-        const glm::vec3 dir = pixel || !(len > 1e-3f * k.r) ? k.areaNormal : way * (std::copysign(1.0f, done) / len);
+        const glm::vec3 dir = pixel || !(len > 1e-5f * k.r) ? k.areaNormal : way * (std::copysign(1.0f, done) / len);
         if (!pixel) p.note = target;
         return dir * (target - done);
     }
