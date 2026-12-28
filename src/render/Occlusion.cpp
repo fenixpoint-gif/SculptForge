@@ -225,24 +225,21 @@ uniform int uUse, uHasBehind;
 uniform vec4 uBack;  // the projection's way back from a depth to view z: the inverse's third and fourth rows, at the middle of the view
 uniform float uAway; // view units a point must have gone in depth to count: half a pixel's width at the model
 float zOf(float d) { float n = d * 2.0 - 1.0; return (uBack.x * n + uBack.y) / (uBack.z * n + uBack.w); }
-// The view as taken has the drawn depth in one of the 3 x 3 pixels: an edge's pixel, near by one sample and far by another. Not a move.
-bool there(ivec2 p) {
-    float z = zOf(texelFetch(uDrawnDepth, p, 0).r);
-    float low = 1e30, high = -1e30, nearest = 1e30;
+// A move covers an area: every one of the 3 x 3 pixels round a moved one is drawn elsewhere than it was. What is one or two pixels wide is an edge,
+// where the view's samples and the picture's pixel middle fall on different sides.
+bool area(ivec2 p) {
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
-            float t = zOf(texelFetch(uTaken, clamp(p + ivec2(x, y), ivec2(0), textureSize(uTaken, 0) - 1), 0).r);
-            low = min(low, t);
-            high = max(high, t);
-            nearest = min(nearest, abs(t - z));
+            ivec2 q = clamp(p + ivec2(x, y), ivec2(0), textureSize(uHeld, 0) - 1);
+            if (texelFetch(uDrawn, q, 0).a <= 0.7 || abs(zOf(texelFetch(uDrawnDepth, q, 0).r) - zOf(texelFetch(uHeld, q, 0).r)) <= uAway) return false;
         }
-    return high - low > 8.0 * uAway && nearest <= uAway; // (an edge: a slope's own neighbours have a small move's depth too)
+    return true;
 }
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     float d = texelFetch(uTaken, p, 0).r;
     // Only where the picture's own depth says the point has gone elsewhere: at an edge its depth (the pixel's middle) is not the view's (a sample's).
-    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7 && abs(zOf(texelFetch(uDrawnDepth, p, 0).r) - zOf(texelFetch(uHeld, p, 0).r)) > uAway && !there(p)) {
+    if (uUse == 1 && area(p)) {
         d = texelFetch(uDrawnDepth, p, 0).r;
         if (uHasBehind == 1) d = min(d, texelFetch(uBehind, p, 0).r);
     }
