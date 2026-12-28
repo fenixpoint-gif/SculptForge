@@ -2234,9 +2234,10 @@ private:
     // floor bench machine), where their SH aren't uploaded either. UI tests (render_cell splats=1) force it on.
     bool splatViewColorForced_ = false;
     int viewEffectsBusyFrames_ = 0;
-    double pictureShadowsAt_ = 0.0, pictureShadowsMs_ = 0.0; // while a held picture stands: its frames
+    double pictureShadowsAt_ = 0.0; // while the pen is down on a held picture: its frames
     bool pictureShadowsSlow_ = false;
-    int pictureShadowsFrames_ = 0;
+    int pictureShadowsFrames_ = 0, pictureShadowsOver_ = 0;
+    uint64_t pictureShadowsOf_ = 0;
     double viewEffectsBusyAt_ = 0.0, viewEffectsBusyMs_ = 0.0;
     struct PerfState {
         glm::mat4 lastView{0.0f};
