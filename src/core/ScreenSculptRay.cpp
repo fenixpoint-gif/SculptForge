@@ -54,10 +54,10 @@ struct Around {
     glm::vec3 fromLo{std::numeric_limits<float>::max()}, fromHi{-std::numeric_limits<float>::max()};
 };
 
-// No point goes farther by this dab.
-float most(const ScreenSculpt::OnMesh& d) {
+// No point goes farther by this dab. `gone`: nor has any under it gone farther since the stroke began. (A rule that doesn't say: its reach, a guess.)
+float most(const ScreenSculpt::OnMesh& d, float gone) {
     const PlaneKernel& k = d.kernel;
-    if (d.rule && !d.rule->partly) return d.rule->goes >= 0.0f ? d.rule->goes * k.r : d.reach();
+    if (d.rule && !d.rule->partly) return d.rule->says() ? d.rule->most(d, gone) : d.reach();
     const float s = k.s * d.share * (d.rule ? std::max(d.rule->reach, 1.0f) : 1.0f); // (a pinch from an alpha's corner goes by that much more)
     switch (k.type) {
     case BrushType::Standard: return s * k.r * 0.06f;
@@ -86,17 +86,17 @@ bool meets(const glm::vec3& centre, float radius, const glm::vec3& lo, const glm
 // The box (lo, hi) taken along by this dab, so that it still holds every point that was in it: each brush's formula (PlaneKernel::offsetWith), with the
 // falloff between what the box's farthest and nearest point get. So the box goes with the dab, and grows only by how differently its points can go.
 // `held`: a point may be held back (a mask, a covered shell), so none need move.
+// `go`: most() of the dab, for a rule.
 // `moves`: where given, gets the range of the dab's offset over the box as well (two corners), for a second offset taken from the same places.
-void carry(const ScreenSculpt::OnMesh& d, bool held, bool allKept, glm::vec3& fromLo, glm::vec3& fromHi, glm::vec3& lo, glm::vec3& hi, glm::vec3* moves = nullptr) {
+void carry(const ScreenSculpt::OnMesh& d, float go, bool held, bool allKept, glm::vec3& fromLo, glm::vec3& fromHi, glm::vec3& lo, glm::vec3& hi, glm::vec3* moves = nullptr) {
     const PlaneKernel& k = d.kernel;
     const float reach = d.reach();
     glm::vec3 mid = 0.5f * (lo + hi), half = 0.5f * (hi - lo);
     const glm::vec3 farthest = glm::max(glm::abs(lo), glm::abs(hi));
     const float spare = 1e-6f * (std::max({farthest.x, farthest.y, farthest.z}) + reach); // (a point's way and the box's are summed in another order)
-    if (d.rule && !d.rule->partly) { // what the rule says of itself (Rule::goes), or nothing but that it moves no point farther than it reaches
-        const bool said = d.rule->goes >= 0.0f;
-        const float by = said ? d.rule->goes * k.r * 1.0001f : reach;
-        const glm::vec3 wide = (said && d.rule->upright ? glm::abs(k.areaNormal) * by : glm::vec3(by)) + spare;
+    if (d.rule && !d.rule->partly) { // what the rule says of itself
+        const float by = go * 1.0001f;
+        const glm::vec3 wide = (d.rule->says() && d.rule->upright ? glm::abs(k.areaNormal) * by : glm::vec3(by)) + spare;
         lo -= wide, hi += wide;
         if (moves) moves[0] = -wide, moves[1] = wide;
         return;
@@ -280,6 +280,7 @@ struct MeshRay::State {
     };
     Met<Held> held;
     std::vector<ScreenSculpt::OnMesh> dabs;
+    std::vector<float> goes; // most() of each
     bool carries = false;                 // a rule reads normals
     bool ruled = false, sheets = false;   // some dab has a rule; some dab met a thin Part
     Met<Corner> pages; // made as they are met: begin() costs next to nothing
@@ -501,26 +502,28 @@ struct MeshRay::State {
     }
 
     // c with room for one dab more, and for its image's.
-    void widen(Around& c, const ScreenSculpt::OnMesh& d) const {
+    void widen(Around& c, size_t k) const {
+        const ScreenSculpt::OnMesh& d = dabs[k];
+        const float go = goes[k];
         const bool held = holds();
         const bool here = meets(d.kernel.center, d.reach(), c.lo, c.hi);
         if (!copy || d.alone) {
-            if (here) carry(d, held, c.allKept, c.fromLo, c.fromHi, c.lo, c.hi);
+            if (here) carry(d, go, held, c.allKept, c.fromLo, c.fromHi, c.lo, c.hi);
             return;
         }
         const ScreenSculpt::OnMesh image = turned(d, *copy);
         const bool there = meets(image.kernel.center, image.reach(), c.lo, c.hi);
         if (here && there) { // both offsets are taken from the same places, and summed
             glm::vec3 lo = c.lo, hi = c.hi, lo2 = c.lo, hi2 = c.hi, one[2], two[2];
-            carry(d, held, c.allKept, c.fromLo, c.fromHi, lo, hi, one);
-            carry(image, held, c.allKept, c.fromLo, c.fromHi, lo2, hi2, two);
+            carry(d, go, held, c.allKept, c.fromLo, c.fromHi, lo, hi, one);
+            carry(image, go, held, c.allKept, c.fromLo, c.fromHi, lo2, hi2, two);
             const glm::vec3 farthest = glm::max(glm::abs(c.lo), glm::abs(c.hi));
             const float spare = 2e-6f * (std::max({farthest.x, farthest.y, farthest.z}) + d.reach());
             c.lo += one[0] + two[0] - spare, c.hi += one[1] + two[1] + spare;
         } else if (here) {
-            carry(d, held, c.allKept, c.fromLo, c.fromHi, c.lo, c.hi);
+            carry(d, go, held, c.allKept, c.fromLo, c.fromHi, c.lo, c.hi);
         } else if (there) {
-            carry(image, held, c.allKept, c.fromLo, c.fromHi, c.lo, c.hi);
+            carry(image, go, held, c.allKept, c.fromLo, c.fromHi, c.lo, c.hi);
         }
     }
 
@@ -539,7 +542,7 @@ struct MeshRay::State {
                 k = end;
                 continue;
             }
-            for (; k < end; ++k) widen(c, dabs[k]);
+            for (; k < end; ++k) widen(c, k);
         }
         c.done = uint32_t(dabs.size());
         return c;
@@ -564,7 +567,12 @@ void MeshRay::mirror(const SymCopy& copy) {
 
 void MeshRay::add(const ScreenSculpt::OnMesh& dab) {
     if (!s_) return;
-    s_->dabs.push_back(dab);
+    float gone = 0.0f;
+    if (dab.rule && !dab.rule->partly) {
+        gone = moved(dab.kernel.center, dab.reach());
+        if (s_->copy && !dab.alone) gone = std::max(gone, moved(s_->copy->point(dab.kernel.center), dab.reach()));
+    }
+    s_->dabs.push_back(dab), s_->goes.push_back(most(dab, gone));
     s_->carries = s_->carries || (dab.rule && dab.rule->normals);
     s_->ruled = s_->ruled || dab.rule, s_->sheets = s_->sheets || dab.farBehind > 0.0f || dab.otherFarBehind > 0.0f;
     if (const std::vector<ScreenSculpt::OnMesh>& all = s_->dabs; all.size() % kBlock == 0) {
@@ -756,8 +764,9 @@ const MeshRay::At& MeshRay::at(uint32_t v) {
 float MeshRay::moved(const glm::vec3& centre, float radius) const {
     float pad = 0.0f;
     if (!s_) return pad;
-    for (auto d = s_->dabs.rbegin(); d != s_->dabs.rend(); ++d) {
-        const float go = most(*d), reach = d->reach() + radius + pad + 2.0f * go;
+    for (size_t k = s_->dabs.size(); k-- > 0;) {
+        const ScreenSculpt::OnMesh* const d = &s_->dabs[k];
+        const float go = s_->goes[k], reach = d->reach() + radius + pad + 2.0f * go;
         const auto near = [&](const glm::vec3& at) {
             const glm::vec3 off = at - centre;
             return glm::dot(off, off) < reach * reach;

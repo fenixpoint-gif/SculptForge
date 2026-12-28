@@ -264,7 +264,10 @@ public:
         bool partly = false;  // it is PlaneKernel::offsetWith by a share of its own, 0 to 1 (an alpha, the Stencil): no farther than by the brush itself
         float goes = -1.0f;   // the most any point goes by one dab of full strength, in radii; below 0: not said
         bool upright = false; // ... and only along the plane's normal, up or down
-        bool says() const { return partly || goes >= 0.0f; }
+        virtual bool says() const { return partly || goes >= 0.0f; }
+        // ... or this in place of `goes`, with says() (a brush that goes toward a place of each point's own): the most any point goes by dab d, in the mesh's units. `gone`:
+        // the farthest any point under it can have gone since the stroke began.
+        virtual float most(const OnMesh& d, [[maybe_unused]] float gone) const { return goes * d.kernel.r; }
         bool weighs = false;  // it takes Point::weight itself (one that goes up to a height: a held share of each step would still get there)
         virtual ~Rule() = default;
         // As OnMesh::offset, for a point within reach; the kernel has the plane, the stroke's direction, strength and sign.
@@ -283,6 +286,10 @@ public:
     };
     static const Rule* ruleOf(BrushType brush); // null: PlaneKernel's formula, or none (takes())
     static bool takes(BrushType brush);         // brushes with a formula here
+    static bool takes(BrushType brush, const Rule* rule) { return rule ? rule->says() : takes(brush); } // ... with a rule its dabs bring; to be asked before the press
+    // Who moves the picture under such a stroke: the card, if its shaders have the formula (packed()), else the processor, pixel by pixel. The app goes by this and nothing
+    // else, so that no stroke is on a picture nobody moves (tests/test_screen_sculpt_shown.cpp). `rule`: what its dabs bring.
+    static bool onCard(BrushType brush, const Rule* rule = nullptr);
     // After roam(): every stroke since begin(), this one last, and each one's dabs in order. A point of the picture (start(), place()) takes them one after the
     // other (OnMesh::offset), Point::from being where it lay as that stroke began, its note 0 there.
     struct Stroke {

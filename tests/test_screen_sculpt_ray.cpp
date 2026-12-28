@@ -525,6 +525,27 @@ TEST(mesh_ray_every_brush_with_a_rule_says_how_far_and_keeps_to_it) {
     CHECK(cornersOutside(BrushType::Standard, false, 0.0f, [](ScreenSculpt::OnMesh&) { return std::make_shared<const Aside>(); }) > 0);
 }
 
+// A brush that takes each point toward a place of its own, or away from it, has no bound in radii: it says how far off those places are, and what a point has gone adds to it.
+TEST(mesh_ray_a_brush_that_goes_toward_a_place_says_how_far_off_it_is) {
+    struct Toward : ScreenSculpt::Rule {
+        float part, off = 0.06f; // of the way a dab; how far each place lies under the point's own
+        bool counts = true;      // (left out: what the points have gone)
+        Toward(float p, bool c) { part = p, counts = c, remembers = true; }
+        bool says() const override { return true; }
+        float most(const ScreenSculpt::OnMesh&, float gone) const override { return std::abs(part) * (off + (counts ? gone : 0.0f)); }
+        glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
+            return (p.from - glm::vec3(0.0f, 0.0f, off) - p.x) * (part * brushFalloff(glm::distance(p.x, d.kernel.center), d.kernel.r));
+        }
+    };
+    const auto going = [](float part, bool counts) { return [=](ScreenSculpt::OnMesh&) { return std::make_shared<const Toward>(part, counts); }; };
+    const size_t to = cornersOutside(BrushType::Standard, false, 0.0f, going(1.0f, true)), away = cornersOutside(BrushType::Standard, false, 0.0f, going(-0.25f, true)),
+                 wrong = cornersOutside(BrushType::Standard, false, 0.0f, going(-0.25f, false));
+    std::printf("toward a place: %zu corners outside, away from it %zu, away without what they have gone %zu\n", to, away, wrong);
+    CHECK(to == 0);
+    CHECK(away == 0);
+    CHECK(wrong > 0);
+}
+
 // Clay built up on one place at full Intensity: points it brought up from deep below its plane are still measured by where they began.
 TEST(mesh_ray_boxes_hold_every_corner_of_clay_on_one_place) {
     const Mesh start = makeTorus(192, 2.0f);

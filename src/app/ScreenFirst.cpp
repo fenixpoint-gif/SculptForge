@@ -205,7 +205,7 @@ bool App::screenFirstReady(bool last) {
     const Uint64 t0 = SDL_GetTicksNS();
     ScreenSculpt::View v;
     const bool fresh = !doc_.mesh.topologyDirty && doc_.mesh.dirtyBegin >= doc_.mesh.dirtyEnd && !perf_.proxyNow;
-    const bool card = cardMoves() && !screenFirstShaped(); // (its shaders have no formula for a stamp: the processor moves that stroke's picture)
+    const bool card = cardMoves() && !screenFirstByProcessor();
     if (fresh && screenFirstHold(v, card)) {
         const double read = msSince(t0);
         const size_t given = renderer_.pictureAheadGiven(), on = std::exchange(picture_->ahead, 0);
@@ -1225,9 +1225,9 @@ bool App::screenFirstPressNow(float x, float y, Uint8 button) {
         rollStroke_ = alphaOptions_.roll;
         strokeInvert_ = invertToggle_ != alt;
         if (const char* why = screenFirstRefusal()) return why;
-        // A picture is moved by the card or by the processor, all its strokes alike, and a stamp only by the processor (screenFirstReady).
-        if (screenFirstShaped() && (pictureByCard_ || !stands)) return "an alpha needs a picture of its own";
-        if (rest && !screenFirstShaped() && !pictureByCard_ && cardMoves()) return "the last picture was an alpha's";
+        // A picture is moved by the card or by the processor, all its strokes alike, and some only by the processor (screenFirstReady).
+        if (screenFirstByProcessor() && (pictureByCard_ || !stands)) return "this brush needs a picture of its own";
+        if (rest && !screenFirstByProcessor() && !pictureByCard_ && cardMoves()) return "the last picture was another brush's";
         return nullptr;
     };
     // Strokes waiting: each keeps its picture, up to six values a pixel; no more than half a gigabyte of them.

@@ -711,6 +711,7 @@ private:
     bool screenFirstDab(float x, float y, float pressure);
     // Its alpha, Stencil and Roll (ScreenFirstAlpha.cpp).
     bool screenFirstShaped() const; // this stroke has one of them
+    bool screenFirstByProcessor() const { return screenFirstShaped() || !ScreenSculpt::onCard(strokeBrush_); } // the card's shaders don't have its formula: the processor moves its picture
     void screenFirstTakeAlpha();
     void screenFirstShape(ScreenSculpt::Dab& d, std::shared_ptr<const BrushAlpha> alpha, float angle, float width);
     void screenFirstStamp(ScreenSculpt::Dab& d, glm::vec2 path, float pressure, float turn);
