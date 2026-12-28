@@ -111,7 +111,7 @@ struct RecipeRule final : ScreenSculpt::Rule {
 } // namespace
 
 std::shared_ptr<const ScreenSculpt::Rule> screenRecipeRule(const BrushRecipe& r, const ScreenAlpha* shape) {
-    if (r.pinch != 0.0f || r.drag > 0.0f || r.smooth > 0.0f || r.jitter > 0.0f || r.cavityMask != 0.0f || r.planeLock || r.crispEdge ||
+    if (r.pinch != 0.0f || r.drag > 0.0f || r.smooth > 0.0f || r.cavityMask != 0.0f || r.planeLock || r.crispEdge ||
         r.connectedOnly || r.viewFalloff || r.direction == BrushRecipe::Direction::Inflate)
         return nullptr;
     auto rule = std::make_shared<RecipeRule>(r);

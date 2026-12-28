@@ -506,6 +506,9 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     pressure = st.pressureCurve.apply(pressure);
     const CanvasRect c = canvasRect();
     const float scale = c.h > 0.0f ? picture_->pic.height() / c.h : 1.0f; // (the window's points to pixels)
+    const glm::vec2 path(x, y); // (before any scatter: an alpha's rake follows the stroke itself)
+    const bool scattered = picture_->recipe && picture_->recipe->jitter > 0.0f && !pictureTile_;
+    if (scattered) scatterDab(x, y, picture_->recipe->jitter * st.radiusPx);
     ScreenSculpt::Dab d;
     d.x = (x - c.x) * scale;
     d.y = (c.h - (y - c.y)) * scale;
@@ -519,10 +522,11 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     d.share = glm::distance(glm::vec2(x, y), lastDabScreen_) / dabSpacingPx(st.radiusPx, picture_->recipe ? picture_->recipe->spacing : 0.15f); // (ScreenSculpt::pen: the way since the last call; at the press whatever)
     lastDabScreen_ = glm::vec2(x, y);
     const bool shaped = pictureTile_ || screenFirstShaped(); // (Roll's last tile comes when the stroke has ended)
-    if (shaped) screenFirstStamp(d, glm::vec2(x, y), pressure, 0.0f);
+    if (shaped) screenFirstStamp(d, path, pressure, 0.0f);
     const Uint64 t0 = SDL_GetTicksNS();
     if (pictureAhead_ && picture_->pick) picture_->pick->ahead(pictureAhead_->seen(picture_.get()));
-    const bool hit = shaped ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
+    if (scattered) d.share = 1.0f;
+    const bool hit = shaped || scattered ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
     screenFirstAheadNext();
     if (pictureAhead_ && picture_->laidAhead != PictureStroke::Ahead::Again) {
         const PictureStroke* p = picture_.get();

@@ -1533,6 +1533,7 @@ private:
     glm::vec3 lastDabHit_{0.0f};
     bool haveLastDab_ = false;
     uint32_t jitterSeed_ = 1;
+    void scatterDab(float& x, float& y, float by); // a recipe's Jitter
 
     // Sculpt layers / expression preview
     char newLayerName_[64] = "Smile";

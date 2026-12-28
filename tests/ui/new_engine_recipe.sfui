@@ -28,6 +28,20 @@ release
 wait_value picture_strokes_laid == 2
 expect_value picture_strokes_before == 0
 shot 04-alpha-on-the-mesh
+# a plane recipe, then one that scatters its dabs
+run brush_use name="Plane Cutter"
+wait 0.3
+stroke 0.38 0.38 0.62 0.36 0.4 hold
+shot 05-plane-pen-down
+release
+wait_value picture_strokes_laid == 3
+run brush_use name="Skin Pores"
+wait 0.3
+stroke 0.40 0.66 0.60 0.68 0.4 hold
+shot 06-scatter-pen-down
+release
+wait_value picture_strokes_laid == 4
+expect_value picture_strokes_before == 0
 run brush_use name="Clay Drag"
 wait 0.3
 stroke 0.45 0.55 0.55 0.6 0.3

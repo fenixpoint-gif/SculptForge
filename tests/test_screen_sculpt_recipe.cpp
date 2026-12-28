@@ -140,7 +140,7 @@ TEST(screen_sculpt_recipe_the_ones_taken) {
     for (const BrushRecipe& r : builtinBrushRecipes())
         if (screenRecipeRule(r)) taken += r.name + ";";
     std::printf("  taken: %s\n", taken.c_str());
-    for (const char* name : {"Plane Cutter;", "Bevel Scrape;", "Stud Row;", "Scale Mail;", "Dragon Scales;", "Stone Carve;", "Eroded Stone;"}) CHECK(taken.find(name) != std::string::npos);
+    for (const char* name : {"Plane Cutter;", "Bevel Scrape;", "Stud Row;", "Scale Mail;", "Dragon Scales;", "Stone Carve;", "Eroded Stone;", "Skin Pores;"}) CHECK(taken.find(name) != std::string::npos);
 }
 // Held points (a mask) and points that aren't there (hidden, covered) don't move; the rest move as without them.
 TEST(screen_sculpt_recipe_leaves_held_and_hidden_points) {
@@ -193,7 +193,7 @@ TEST(screen_sculpt_recipe_alpha_as_on_the_mesh) {
 
 TEST(screen_sculpt_recipe_refuses_what_it_cannot_do) {
     for (const BrushRecipe& r : builtinBrushRecipes())
-        if (r.smooth > 0.0f || r.pinch != 0.0f || r.drag > 0.0f || r.jitter > 0.0f || r.direction == BrushRecipe::Direction::Inflate)
+        if (r.smooth > 0.0f || r.pinch != 0.0f || r.drag > 0.0f || r.direction == BrushRecipe::Direction::Inflate)
             CHECK(screenRecipeRule(r) == nullptr);
 }
 

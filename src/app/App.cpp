@@ -4205,6 +4205,18 @@ void App::drainStrokeDabs(double budgetSeconds) {
     }
 }
 
+// A recipe's Jitter: a deterministic per-stroke scatter (xorshift), up to `by` window points each way.
+void App::scatterDab(float& x, float& y, float by) {
+    auto rnd = [this] {
+        jitterSeed_ ^= jitterSeed_ << 13;
+        jitterSeed_ ^= jitterSeed_ >> 17;
+        jitterSeed_ ^= jitterSeed_ << 5;
+        return float(jitterSeed_ & 0xffff) / 65535.0f * 2.0f - 1.0f;
+    };
+    x += rnd() * by;
+    y += rnd() * by;
+}
+
 void App::dabAt(float x, float y, float pressure, bool stamp, bool roll, float rollAngle) {
     // (tests: SF_DAB_DELAY_MS slows every dab, on the stroke thread too, so a stroke is still draining when the next input comes)
     static const int delayMs = [] {
@@ -4242,15 +4254,7 @@ void App::dabAt(float x, float y, float pressure, bool stamp, bool roll, float r
     const glm::vec2 pathPoint(x, y); // (before any scatter: the rake follows the stroke itself)
     const BrushRecipe* recipe = st.recipe;
     if (recipe && recipe->jitter > 0.0f && !roll) { // (a rolled tile stays on the strip)
-        // Deterministic per-stroke scatter (xorshift).
-        auto rnd = [this] {
-            jitterSeed_ ^= jitterSeed_ << 13;
-            jitterSeed_ ^= jitterSeed_ >> 17;
-            jitterSeed_ ^= jitterSeed_ << 5;
-            return float(jitterSeed_ & 0xffff) / 65535.0f * 2.0f - 1.0f;
-        };
-        x += rnd() * recipe->jitter * st.radiusPx;
-        y += rnd() * recipe->jitter * st.radiusPx;
+        scatterDab(x, y, recipe->jitter * st.radiusPx);
     }
     dabRadiusScale_ = dabStrengthScale_ = 1.0f;
     dabAngle_ = 0.0f;
