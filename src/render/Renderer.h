@@ -407,6 +407,9 @@ public:
         if (pictureHeld_) pictureFrom_ = glm::ivec3(0);
         pictureHeld_ = false;
     }
+    // View shadows and AO worked out anew while a held picture's points move (false: held as at the press; from the next picture on).
+    void setPictureShadowsAnew(bool on) { pictureShadowsAnew_ = on; }
+    bool pictureShadowsAnew() const { return pictureOcclusion_.ao || pictureOcclusion_.shadows; } // the standing picture's are
     bool pictureFailed() const { return picture_.failed(); } // this graphics driver can't: for good
     // The strokes Part `id` does not have yet: every view but the picture's own draws it with its points moved by them.
     // onMesh: how many of them are on the mesh already, and on their way to the card (spreadStrokeUpload).
@@ -1008,6 +1011,9 @@ private:
     StillGl* still_ = nullptr; // Still Render's targets and programs (RendererStill.cpp), made on the first frame
     OcclusionParams frameOcclusion_;
     bool frameOcclusionWanted_ = false;
+    OcclusionParams pictureOcclusion_; // the pass for a picture taken from the last whole view (both off: none, or held darkened as it was)
+    bool pictureShadowsAnew_ = true;
+    GLuint pictureShadowed();          // the held picture with the pass run on it as the points are now, or 0: show it as it is
     bool occlusionDrawn_ = false;
     // The pass over the frame draw() just drew into `drawFbo` (resolved into `resolveFbo`), when it is wanted.
     void applyOcclusion(GLuint drawFbo, GLuint resolveFbo, int width, int height);

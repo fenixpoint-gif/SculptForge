@@ -2234,6 +2234,8 @@ private:
     // floor bench machine), where their SH aren't uploaded either. UI tests (render_cell splats=1) force it on.
     bool splatViewColorForced_ = false;
     int viewEffectsBusyFrames_ = 0;
+    double pictureShadowsAt_ = 0.0, pictureShadowsMs_ = 0.0; // while a held picture stands: its frames
+    bool pictureShadowsSlow_ = false;
     double viewEffectsBusyAt_ = 0.0, viewEffectsBusyMs_ = 0.0;
     struct PerfState {
         glm::mat4 lastView{0.0f};

@@ -69,6 +69,9 @@ public:
     // For the test: what draw() drew (colour with alpha 0 where nothing is, depth), within these boxes only.
     GLuint drawn() const { return out_.fbo; }
     const Box* drawnBoxes() const { return drawn_; }
+    GLuint drawnColour() const { return out_.id; } // (what draw() drew, for the pass that works the view's shadows out anew)
+    GLuint drawnDepth() const { return outDepth_; }
+    GLuint behindDepth() const { return held_.behindDepth; }
     int frames() const { return frames_; } // drawn since begin()
     int wholeFrames() const { return wholes_; } // those of them with nothing kept from the one before
 

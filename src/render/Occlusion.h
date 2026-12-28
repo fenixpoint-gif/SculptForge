@@ -43,12 +43,33 @@ public:
                const glm::vec4& viewport);
     bool failed() const { return failed_; }
 
+    // For a held picture (render/PictureSurface.h), which is taken without the pass so that the pass can run on the points as they move:
+    // keep() right after apply() sets the view it was given aside, unkept() puts that colour back into a view (to hold it), relight() runs
+    // the pass on what is shown. With nothing moved it has apply()'s own colour and depth: the same bits as the view at rest.
+    bool keep(int width, int height);
+    bool unkept(GLuint resolveFbo, int width, int height) const;
+    struct Moved {
+        GLuint view = 0;                   // the picture as shown, without the pass (framebuffer, the kept size, single sample)
+        GLuint drawn = 0, depth = 0;       // what has been drawn anew over it (alpha > 0.7: that depth counts), within `boxes`
+        GLuint behind = 0;                 // the depths of the other Parts, or 0: a point that has sunk behind one shows that one
+        glm::ivec4 boxes[2]{};             // x0, y0, x1, y1 in target pixels, y up; empty ones skipped
+    };
+    GLuint relight(const OcclusionParams& p, const Moved& m, const glm::mat4& proj, const glm::vec4& viewport); // the framebuffer to show, or 0
+
 private:
     bool ensure(int width, int height);
+    bool programs();
+    // The pass itself: `facing` the view's colour as drawn (alpha = the facing), `taken` 0 or the depths that colour was drawn with (where
+    // `depth` differs from them the facing comes from the depths' own normal).
+    void run(const OcclusionParams& p, GLuint depth, GLuint facing, GLuint taken, GLuint target, int width, int height, const glm::mat4& proj, const glm::vec4& viewport);
     GLuint occProg_ = 0, blurProg_ = 0, compProg_ = 0, vao_ = 0;
     GLuint depthFbo_ = 0, depth_ = 0, colorFbo_ = 0, color_ = 0;
     GLuint halfFbo_[2] = {}, half_[2] = {};
     int w_ = 0, h_ = 0;
+    GLuint mergeProg_ = 0;
+    GLuint keptFbo_[3] = {}, kept_[2] = {}, keptDepth_ = 0; // the view without the pass and its depths, as taken; [2]'s depths: as they are now
+    GLuint movedDepth_ = 0;
+    int keptW_ = 0, keptH_ = 0;
     bool failed_ = false;
 };
 

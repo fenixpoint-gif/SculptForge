@@ -440,6 +440,18 @@ void App::applyViewEffects() {
             viewEffectsDropped_ = true;
     }
     if (viewEffectsDropped_) v.ambientOcclusion = v.shadows = false;
+    // A held picture runs the pass on every frame (Renderer::pictureShadowed). Where that is too dear (the rule above) the next pictures
+    // hold the shadows as they were at the press; the standing one is left alone.
+    if (renderer_.pictureStands() && renderer_.pictureShadowsAnew()) {
+        const double now2 = ImGui::GetTime(), ms = (now2 - pictureShadowsAt_) * 1000.0;
+        pictureShadowsAt_ = now2;
+        if (ms < 500.0) pictureShadowsMs_ = 0.7 * pictureShadowsMs_ + 0.3 * ms;
+        if (!pictureShadowsSlow_ && pictureShadowsMs_ > 1250.0 / double(std::clamp(tier.targetHz, 30, 60))) {
+            pictureShadowsSlow_ = true;
+            SDL_Log("picture stroke: view shadows worked out anew cost too much here (%.1f ms a frame): held as at the press from the next stroke on", pictureShadowsMs_);
+        }
+    }
+    renderer_.setPictureShadowsAnew(tier.hwTier != HwTier::Floor && !turbo_ && !pictureShadowsSlow_);
 }
 
 void App::drawViewEffectsControls(const char* idSuffix) {

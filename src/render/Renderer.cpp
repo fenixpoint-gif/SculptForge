@@ -4858,6 +4858,7 @@ bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int&
         return false;
     const glm::ivec4 rect = pictureRect_;
     cardNote("before the picture");
+    if (pictureShadowsAnew()) occlusion_.unkept(viewResolveFbo_, viewW_, viewH_); // (held without the pass: it runs on the points as they move)
     if (!picture_.hold(viewFbo_, viewResolveFbo_, viewW_, viewH_, rect, depth, facts ? std::function<bool()>([this] { return drawFacts(); }) : nullptr, activeMasked() ? takes : nullptr)) return false;
     cardNote("with the picture");
     if (drawList_.size() > 1 && !(picture_.hasFacts() ? drawBehind(camera) : activeDepth(depth))) { // (the card knows what is behind the active Part, the processor only what is in front)
@@ -4964,7 +4965,7 @@ bool Renderer::drawBehind(const Camera& camera) {
     gl::BindFramebuffer(GL_READ_FRAMEBUFFER, viewFbo_); // (the whole target: samples resolve only at one size and place)
     gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, viewResolveFbo_);
     gl::BlitFramebuffer(0, 0, viewW_, viewH_, 0, 0, viewW_, viewH_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    if (occlusionWanted(pictureSettings_)) applyOcclusion(viewFbo_, viewResolveFbo_, viewW_, viewH_);
+    if (!pictureShadowsAnew() && occlusionWanted(pictureSettings_)) applyOcclusion(viewFbo_, viewResolveFbo_, viewW_, viewH_); // (anew: over the whole of it, later)
     drawList_ = scene;
     cameraMoved_ = moved;
     floorGridDrawn_ = grid, occlusionDrawn_ = occluded;
@@ -5032,6 +5033,18 @@ bool Renderer::activeDepth(std::vector<float>& depth) {
     return picture_.holdAlone(viewFbo_, depth);
 }
 
+GLuint Renderer::pictureShadowed() {
+    if (!pictureShadowsAnew()) return 0;
+    const PictureSurface& s = picture_.surface();
+    OcclusionPass::Moved m;
+    m.view = viewResolveFbo_, m.drawn = s.drawnColour(), m.depth = s.drawnDepth(), m.behind = s.behindDepth();
+    for (int k = 0; k < 2; ++k) {
+        const PictureSurface::Box& b = s.drawnBoxes()[k];
+        if (!b.empty()) m.boxes[k] = glm::ivec4(b.x0, b.y0, b.x1, b.y1) + glm::ivec4(pictureRect_.x, pictureRect_.y, pictureRect_.x, pictureRect_.y);
+    }
+    return occlusion_.relight(pictureOcclusion_, m, pictureProj_, glm::vec4(pictureRect_));
+}
+
 int Renderer::drawView(const Camera& camera, int width, int height, const RenderSettings& settings, const Viewport& viewport,
                        int samples) {
     occlusionDrawn_ = false;
@@ -5064,6 +5077,7 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
         if (pictureWindow_ == glm::ivec4(width, height, pane, settings.unlit) && pictureScale_ == scale && camera.view() == pictureView_ &&
             camera.projection() == pictureProj_ && viewResolveFbo_ && glm::ivec2(viewW_, viewH_) == glm::ivec2(pictureFrom_) && sameLook(pictureSettings_, settings) &&
             picture_.draw(viewResolveFbo_, pictureProj_, pictureLook_, settings.unlit)) {
+            const GLuint shadowed = pictureShadowed();
             if (pictureSurround_.w > 0.0f) { // the window around a view drawn smaller, as the scaled view leaves it
                 gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
                 gl::Disable(GL_SCISSOR_TEST);
@@ -5071,7 +5085,7 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
                 gl::ClearColor(pictureSurround_.x, pictureSurround_.y, pictureSurround_.z, 1.0f);
                 gl::Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             }
-            gl::BindFramebuffer(GL_READ_FRAMEBUFFER, viewResolveFbo_);
+            gl::BindFramebuffer(GL_READ_FRAMEBUFFER, shadowed ? shadowed : viewResolveFbo_);
             gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
             gl::BlitFramebuffer(pictureSource_.x, pictureSource_.y, pictureSource_.x + pictureSource_.z, pictureSource_.y + pictureSource_.w,
                                 pictureTo_.x, pictureTo_.y, pictureTo_.x + pictureTo_.z, pictureTo_.y + pictureTo_.w, GL_COLOR_BUFFER_BIT,
@@ -5093,6 +5107,7 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
         pictureLook_ = pictureLook(settings);
         pictureSettings_ = settings, pictureViewport_ = as;
         pictureRect_ = glm::ivec4(frameViewport_);
+        pictureOcclusion_ = pictureShadowsAnew_ && occlusionDrawn_ && occlusion_.keep(w, h) ? frameOcclusion_ : OcclusionParams{};
         viewSpoiled_ = false;
     };
     if (scale < 0.999f && !directView_ && !scaleFailed_ && pane) {

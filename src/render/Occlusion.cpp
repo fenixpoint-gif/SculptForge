@@ -16,7 +16,7 @@ namespace {
 constexpr GLenum kDepthComponent = 0x1902;
 constexpr GLbitfield kDepthBit = 0x00000100;
 constexpr GLenum kZero = 0, kSrcColor = 0x0300; // GL_ZERO, GL_SRC_COLOR: the composite multiplies the view
-constexpr GLenum kNone = 0;
+constexpr GLenum kNone = 0, kAlways = 0x0207; // GL_ALWAYS
 
 const char* kVS = R"(#version 330 core
 void main() {
@@ -49,6 +49,8 @@ uniform int uAo, uShadows;
 uniform float uRadius, uShadowLen, uShadowSoft, uThick;
 uniform vec3 uLight;
 uniform sampler2D uColor; // the drawn view: alpha = the shading normal's facing to uLight (0.5 + 0.5 N.L)
+uniform sampler2D uTaken; // the depths it was drawn with, where points have moved since (uMoved)
+uniform int uMoved;
 out vec4 fragColor;
 // World units a full-res pixel spans at view depth z (z < 0 in front of the eye).
 float pixelSize(float z) { return (uOrtho == 1 ? 2.0 : 2.0 * max(-z, 1e-6)) / (uProj[1][1] * uViewport.w); }
@@ -104,6 +106,7 @@ void main() {
     // (the mesh's own smooth normal, not the faceted one from the depth: a low-poly mesh shades smooth, and its facets
     // would otherwise stripe the shadow's edge along a grazing light)
     float facing = texelFetch(uColor, p, 0).a * 2.0 - 1.0;
+    if (uMoved == 1 && abs(d - texelFetch(uTaken, p, 0).r) > 1e-5) facing = dot(n, uLight); // (a point that has moved: its colour's facing is of where it was)
     if (uShadows == 1 && facing > -0.25) {
         // A cone around the light, wider with Softness: the penumbra. Three rays a pixel, a third of a turn apart in the
         // cone (each pixel's set turned by its noise), so the edge is a smooth gradient after the blur, not grain.
@@ -202,6 +205,21 @@ void main() {
 }
 )";
 
+// The depths as taken, and over them what has been drawn anew.
+const char* kMergeFS = R"(#version 330 core
+uniform sampler2D uTaken, uDrawn, uDrawnDepth, uBehind;
+uniform int uUse, uHasBehind;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    float d = texelFetch(uTaken, p, 0).r;
+    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7) {
+        d = texelFetch(uDrawnDepth, p, 0).r;
+        if (uHasBehind == 1) d = min(d, texelFetch(uBehind, p, 0).r);
+    }
+    gl_FragDepth = d;
+}
+)";
+
 GLuint buildProgram(const char* fs) {
     auto compile = [](GLenum type, const char* src) {
         GLuint s = gl::CreateShader(type);
@@ -259,21 +277,31 @@ void OcclusionPass::release() {
     vao_ = depthFbo_ = depth_ = colorFbo_ = color_ = 0;
     halfFbo_[0] = halfFbo_[1] = half_[0] = half_[1] = 0;
     w_ = h_ = 0;
+    if (mergeProg_) gl::DeleteProgram(mergeProg_), mergeProg_ = 0;
+    if (keptFbo_[0]) {
+        gl::DeleteFramebuffers(3, keptFbo_), gl::DeleteTextures(2, kept_), gl::DeleteTextures(1, &keptDepth_), gl::DeleteTextures(1, &movedDepth_);
+        keptFbo_[0] = 0;
+    }
+    keptW_ = keptH_ = 0;
+}
+
+bool OcclusionPass::programs() {
+    if (failed_) return false;
+    if (occProg_) return true;
+    occProg_ = buildProgram(kOccFS);
+    blurProg_ = buildProgram(kBlurFS);
+    compProg_ = buildProgram(kCompFS);
+    if (!occProg_ || !blurProg_ || !compProg_) {
+        SDL_Log("View shadows and AO: not supported by this driver (shaders), left off");
+        failed_ = true;
+        return false;
+    }
+    gl::GenVertexArrays(1, &vao_);
+    return true;
 }
 
 bool OcclusionPass::ensure(int width, int height) {
-    if (failed_) return false;
-    if (!occProg_) {
-        occProg_ = buildProgram(kOccFS);
-        blurProg_ = buildProgram(kBlurFS);
-        compProg_ = buildProgram(kCompFS);
-        if (!occProg_ || !blurProg_ || !compProg_) {
-            SDL_Log("View shadows and AO: not supported by this driver (shaders), left off");
-            failed_ = true;
-            return false;
-        }
-        gl::GenVertexArrays(1, &vao_);
-    }
+    if (!programs()) return false;
     if (depthFbo_ && width == w_ && height == h_) return true;
     if (depthFbo_) {
         gl::DeleteFramebuffers(1, &depthFbo_);
@@ -317,26 +345,8 @@ bool OcclusionPass::ensure(int width, int height) {
     return ok;
 }
 
-bool OcclusionPass::apply(const OcclusionParams& p, GLuint drawFbo, GLuint resolveFbo, int width, int height,
-                          const glm::mat4& proj, const glm::vec4& viewport) {
-    if ((!p.ao && !p.shadows) || !ensure(width, height)) return false;
-    for (int i = 0; i < 16 && gl::GetError() != GL_NO_ERROR; ++i) {
-    }
-    // The view's depth (a multisample depth resolves by nearest sample).
-    gl::BindFramebuffer(GL_READ_FRAMEBUFFER, drawFbo);
-    gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, depthFbo_);
-    gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, kDepthBit, GL_NEAREST);
-    if (p.shadows) { // ... and its colour, for the facing in its alpha
-        gl::BindFramebuffer(GL_READ_FRAMEBUFFER, resolveFbo);
-        gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, colorFbo_);
-        gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    }
-    if (gl::GetError() != GL_NO_ERROR) {
-        SDL_Log("View shadows and AO: the view's depth can't be read here, left off");
-        failed_ = true;
-        gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
-        return false;
-    }
+void OcclusionPass::run(const OcclusionParams& p, GLuint depth, GLuint facing, GLuint taken, GLuint target, int width, int height,
+                        const glm::mat4& proj, const glm::vec4& viewport) {
     const int hw = (width + 1) / 2, hh = (height + 1) / 2;
     const glm::mat4 invProj = glm::inverse(proj);
     const bool ortho = proj[3][3] > 0.5f;
@@ -356,9 +366,11 @@ bool OcclusionPass::apply(const OcclusionParams& p, GLuint drawFbo, GLuint resol
         return at;
     };
     gl::ActiveTexture(GL_TEXTURE0 + 2);
-    gl::BindTexture(GL_TEXTURE_2D, color_);
+    gl::BindTexture(GL_TEXTURE_2D, facing);
+    gl::ActiveTexture(GL_TEXTURE0 + 3);
+    gl::BindTexture(GL_TEXTURE_2D, taken);
     gl::ActiveTexture(GL_TEXTURE0 + 1);
-    gl::BindTexture(GL_TEXTURE_2D, depth_);
+    gl::BindTexture(GL_TEXTURE_2D, depth);
     gl::ActiveTexture(GL_TEXTURE0);
 
     // 1. Occlusion and shadow at half resolution.
@@ -369,6 +381,8 @@ bool OcclusionPass::apply(const OcclusionParams& p, GLuint drawFbo, GLuint resol
         gl::UniformMatrix4fv(at("uProj"), 1, GL_FALSE, glm::value_ptr(proj));
         gl::Uniform1i(at("uOrtho"), ortho ? 1 : 0);
         gl::Uniform1i(at("uColor"), 2);
+        gl::Uniform1i(at("uTaken"), 3);
+        gl::Uniform1i(at("uMoved"), taken ? 1 : 0);
         gl::Uniform1i(at("uAo"), p.ao ? 1 : 0);
         gl::Uniform1i(at("uShadows"), p.shadows ? 1 : 0);
         gl::Uniform1f(at("uRadius"), p.aoRadius);
@@ -397,7 +411,7 @@ bool OcclusionPass::apply(const OcclusionParams& p, GLuint drawFbo, GLuint resol
         gl::DrawArrays(GL_TRIANGLES, 0, 3);
     }
     // 3. Multiplied into the view, inside its rectangle.
-    gl::BindFramebuffer(GL_FRAMEBUFFER, resolveFbo);
+    gl::BindFramebuffer(GL_FRAMEBUFFER, target);
     gl::Viewport(0, 0, width, height);
     gl::Enable(GL_SCISSOR_TEST);
     gl::Scissor(int(viewport.x), int(viewport.y), int(viewport.z), int(viewport.w));
@@ -422,13 +436,118 @@ bool OcclusionPass::apply(const OcclusionParams& p, GLuint drawFbo, GLuint resol
     gl::Disable(GL_SCISSOR_TEST);
     gl::DepthMask(GL_TRUE);
     gl::Enable(GL_DEPTH_TEST);
-    for (int unit : {2, 1, 0}) {
+    for (int unit : {3, 2, 1, 0}) {
         gl::ActiveTexture(GL_TEXTURE0 + GLenum(unit));
         gl::BindTexture(GL_TEXTURE_2D, 0);
     }
     gl::BindVertexArray(0);
     gl::UseProgram(0);
     gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+bool OcclusionPass::keep(int width, int height) {
+    if (failed_ || !depthFbo_ || width != w_ || height != h_) return false;
+    if (!keptFbo_[0] || width != keptW_ || height != keptH_) {
+        if (keptFbo_[0]) gl::DeleteFramebuffers(3, keptFbo_), gl::DeleteTextures(2, kept_), gl::DeleteTextures(1, &keptDepth_), gl::DeleteTextures(1, &movedDepth_);
+        gl::GenFramebuffers(3, keptFbo_);
+        texture2D(keptDepth_, GL_DEPTH_COMPONENT24, width, height, kDepthComponent, GL_UNSIGNED_INT);
+        texture2D(movedDepth_, GL_DEPTH_COMPONENT24, width, height, kDepthComponent, GL_UNSIGNED_INT);
+        bool ok = true;
+        for (int i = 0; i < 2; ++i) { // [0] the view and its depths, [1] the view to show
+            texture2D(kept_[i], GL_RGBA8, width, height, GL_RGBA, GL_UNSIGNED_BYTE);
+            gl::BindFramebuffer(GL_FRAMEBUFFER, keptFbo_[i]);
+            gl::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, kept_[i], 0);
+            if (i == 0) gl::FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, keptDepth_, 0);
+            ok = ok && gl::CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        }
+        gl::BindFramebuffer(GL_FRAMEBUFFER, keptFbo_[2]);
+        gl::FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, movedDepth_, 0);
+        gl::DrawBuffers(1, &kNone);
+        ok = ok && gl::CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        gl::BindTexture(GL_TEXTURE_2D, 0);
+        gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (!ok) return keptW_ = 0, false;
+        keptW_ = width, keptH_ = height;
+    }
+    gl::Disable(GL_SCISSOR_TEST);
+    gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, keptFbo_[0]);
+    gl::BindFramebuffer(GL_READ_FRAMEBUFFER, colorFbo_);
+    gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    gl::BindFramebuffer(GL_READ_FRAMEBUFFER, depthFbo_);
+    gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, kDepthBit, GL_NEAREST);
+    gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
+}
+
+bool OcclusionPass::unkept(GLuint resolveFbo, int width, int height) const {
+    if (!keptFbo_[0] || width != keptW_ || height != keptH_) return false;
+    gl::Disable(GL_SCISSOR_TEST);
+    gl::BindFramebuffer(GL_READ_FRAMEBUFFER, keptFbo_[0]);
+    gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo);
+    gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
+}
+
+GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const glm::mat4& proj, const glm::vec4& viewport) {
+    const int width = keptW_, height = keptH_;
+    if ((!p.ao && !p.shadows) || !keptFbo_[0] || !ensure(width, height)) return 0;
+    if (!mergeProg_ && !(mergeProg_ = buildProgram(kMergeFS))) return 0;
+    // The depths as they are now.
+    gl::Disable(GL_BLEND);
+    gl::BindVertexArray(vao_);
+    gl::BindFramebuffer(GL_FRAMEBUFFER, keptFbo_[2]);
+    gl::Viewport(0, 0, width, height);
+    gl::Disable(GL_SCISSOR_TEST);
+    gl::Enable(GL_DEPTH_TEST);
+    gl::DepthFunc(kAlways);
+    gl::DepthMask(GL_TRUE);
+    gl::UseProgram(mergeProg_);
+    const char* names[4] = {"uTaken", "uDrawn", "uDrawnDepth", "uBehind"};
+    const GLuint in[4] = {keptDepth_, m.drawn, m.depth, m.behind};
+    for (int i = 3; i >= 0; --i) {
+        gl::Uniform1i(gl::GetUniformLocation(mergeProg_, names[i]), i);
+        gl::ActiveTexture(GL_TEXTURE0 + GLenum(i)), gl::BindTexture(GL_TEXTURE_2D, in[i]);
+    }
+    gl::Uniform1i(gl::GetUniformLocation(mergeProg_, "uHasBehind"), m.behind ? 1 : 0);
+    const GLint use = gl::GetUniformLocation(mergeProg_, "uUse");
+    gl::Uniform1i(use, 0);
+    gl::DrawArrays(GL_TRIANGLES, 0, 3);
+    gl::Uniform1i(use, 1);
+    gl::Enable(GL_SCISSOR_TEST);
+    for (const glm::ivec4& b : m.boxes)
+        if (b.x < b.z && b.y < b.w) gl::Scissor(b.x, b.y, b.z - b.x, b.w - b.y), gl::DrawArrays(GL_TRIANGLES, 0, 3);
+    gl::Disable(GL_SCISSOR_TEST);
+    gl::DepthFunc(GL_LEQUAL);
+    for (int i = 3; i >= 0; --i) gl::ActiveTexture(GL_TEXTURE0 + GLenum(i)), gl::BindTexture(GL_TEXTURE_2D, 0);
+    // The pass, on a copy of what is shown.
+    gl::BindFramebuffer(GL_READ_FRAMEBUFFER, m.view);
+    gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, keptFbo_[1]);
+    gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    run(p, movedDepth_, kept_[0], keptDepth_, keptFbo_[1], width, height, proj, viewport);
+    return keptFbo_[1];
+}
+
+bool OcclusionPass::apply(const OcclusionParams& p, GLuint drawFbo, GLuint resolveFbo, int width, int height,
+                          const glm::mat4& proj, const glm::vec4& viewport) {
+    if ((!p.ao && !p.shadows) || !ensure(width, height)) return false;
+    for (int i = 0; i < 16 && gl::GetError() != GL_NO_ERROR; ++i) {
+    }
+    // The view's depth (a multisample depth resolves by nearest sample).
+    gl::BindFramebuffer(GL_READ_FRAMEBUFFER, drawFbo);
+    gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, depthFbo_);
+    gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, kDepthBit, GL_NEAREST);
+    // ... and its colour, for the facing in its alpha (and for keep())
+    gl::BindFramebuffer(GL_READ_FRAMEBUFFER, resolveFbo);
+    gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, colorFbo_);
+    gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    if (gl::GetError() != GL_NO_ERROR) {
+        SDL_Log("View shadows and AO: the view's depth can't be read here, left off");
+        failed_ = true;
+        gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+        return false;
+    }
+    run(p, depth_, color_, 0, resolveFbo, width, height, proj, viewport);
     return true;
 }
 
