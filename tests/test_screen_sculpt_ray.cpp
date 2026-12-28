@@ -437,10 +437,10 @@ static size_t nodesLooked(BrushType type, const Dress& dress) {
     ray.begin(start, tree);
     std::vector<std::shared_ptr<const ScreenSculpt::Rule>> held;
     for (int k = 0; k < 24; ++k) {
-        const float at = -0.4f + 0.04f * float(k);
+        const float at = -0.4f + 0.04f * float(k), ring = 0.7f; // (the middle of the torus's tube)
         const glm::vec3 way(0.0f, -1.0f, 0.0f);
         RayHit hit;
-        if (!ray.cast(glm::vec3(std::cos(at), 3.0f, std::sin(at)), way, hit)) continue;
+        CHECK(ray.cast(glm::vec3(ring * std::cos(at), 3.0f, ring * std::sin(at)), way, hit));
         DabParams p;
         p.center = hit.position, p.viewDir = way, p.radius = 0.25f, p.strength = 0.5f, p.strokeDelta = glm::vec3(0.0f, 0.0f, 1.0f);
         ScreenSculpt::OnMesh d;
