@@ -66,6 +66,7 @@ struct Result {
     Mesh ours;
     float high = 0, wide = 0, apart = 0;
     float farthest = 0; // the longest move one dab gave one point, of that dab's reach
+    float said = 0;     // ... and the longest of what the rule says of itself: above 1 the pen's ray misses corners
     size_t turned = 0, turnedToday = 0, touched = 0;
     float wall = 1, wallToday = 1, back = 0, backToday = 0; // a sheet: its least thickness, of what it was; the far wall's move, in radii
     float top = 0, topToday = 0;                            // the highest (deepest) move along the ground's normal
@@ -178,6 +179,7 @@ Result compare(const Case& c) {
                 glm::vec3 by(0.0f);
                 if (!one.offset(p, by)) continue;
                 out.farthest = std::max(out.farthest, glm::length(by) / one.reach());
+                out.said = std::max(out.said, glm::length(by) / one.rule->most(one, 0.0f));
                 at[i] += by, note[i] = p.note;
             }
     }
@@ -263,6 +265,7 @@ TEST(screen_rules_clay_block_and_layer_move_no_point_farther_than_they_reach) {
                     const Result r = compare({.brush = brush, .path = path, .folds = folds, .strength = 1.0f, .invert = invert});
                     std::printf("    farthest move of a dab: %.3f of its reach\n", double(r.farthest));
                     CHECK(r.farthest > 0.0f);
+                    CHECK(r.said <= 1.0f);
                     if (brush == BrushType::Layer) CHECK(r.farthest <= 1.0f);
                 }
 }
@@ -280,6 +283,7 @@ TEST(screen_rules_clay_block_on_a_thin_sheet_keeps_it_whole) {
                 CHECK(std::abs(r.top / thick.topToday - 1.0f) < 0.08f);
                 CHECK(r.wall >= std::min(r.wallToday, 1.0f) - 0.1f);
                 CHECK(r.turned <= r.turnedToday);
+                CHECK(r.said <= 1.0f);
             }
         }
 }

@@ -12,7 +12,18 @@ namespace sf {
 namespace {
 
 struct ClayBlock final : ScreenSculpt::Rule {
-    ClayBlock() { reach = 1.3f; } // (the square tip's corners)
+    ClayBlock() {
+        reach = 1.3f;   // (the square tip's corners)
+        upright = true; // (only along the plane's normal)
+    }
+    // It pulls to a plane beside the dab's middle, as today's brush does, so a point can go farther than the dab reaches: the point's own way from the
+    // middle, the middle's from the plane's centre, the plane's lift and, on a thin sheet, the far wall's shift.
+    bool says() const override { return true; }
+    float most(const ScreenSculpt::OnMesh& d, float) const override {
+        const PlaneKernel& k = d.kernel;
+        const float off = std::abs(glm::dot(k.center - k.areaCenter, k.areaNormal));
+        return (d.reach() + off + k.r * 0.08f * k.s + d.farBehind) * clayPull(k.s) * d.share;
+    }
     glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
         const PlaneKernel& k = d.kernel;
         const glm::vec3 x = p.x;

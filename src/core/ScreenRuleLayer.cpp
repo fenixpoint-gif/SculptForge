@@ -14,6 +14,7 @@ struct Layer final : ScreenSculpt::Rule {
     Layer() {
         remembers = true; // (p.note: how high the point has risen, today's layerDone_)
         weighs = true;    // (a height: a masked point goes to a share of it, not there by shares of each step)
+        goes = 0.16f;     // (from the height 0.08 r one way to the same the other way)
     }
     glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
         const PlaneKernel& k = d.kernel;
