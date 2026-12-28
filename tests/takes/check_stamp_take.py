@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# ui_picture_stroke_stamps: strokes with an alpha, the Stencil and Roll in the app's own loop (the only one that paints on the picture), once
+# ui_picture_stroke_stamps, ui_picture_stroke_stamps_clay: strokes with an alpha, the Stencil and Roll in the app's own loop (the only one that paints on the picture), once
 # on the picture and once with the brush on the mesh. Every stroke must go on the picture, leave what the brush leaves, and undo exactly.
-#   check_stamp_take.py APP OUT_DIR
+#   check_stamp_take.py APP OUT_DIR [clay]
 import array, glob, os, shutil, subprocess, sys
 
 app, root = sys.argv[1], sys.argv[2]
@@ -28,11 +28,14 @@ CASES = [
     # plain strokes and stamped ones by turns: the card moves the picture under the one, the processor under the other, never both on one picture
     ("mixed", ["run brush_set_alpha name=round"], ["drag_frames 0.34 0.38 0.47 0.40 8 m", "run brush_set_alpha name=scales", "drag_frames 0.34 0.44 0.47 0.46 8 n",
                                                    "run brush_set_alpha name=round", "drag_frames 0.34 0.50 0.47 0.52 8 o"], []),
-    # Clay takes an alpha and Roll as well
+]
+CLAY = [  # (it takes an alpha and Roll as well)
     ("clay", ["key 2", "wait 0.3", "run brush_set_alpha name=scales"], [LINE + "p"], []),
     ("claycarved", [], ["hold alt", LINE + "q", "hold none"], []),
     ("clayroll", ["run brush_alpha_options roll=true"], [LINE + "r"], ["run brush_alpha_options roll=false"]),
 ]
+if sys.argv[3:] == ["clay"]:
+    CASES = CLAY
 STROKES = sum(1 for c in CASES for s in c[2] if s.startswith("drag_frames"))
 
 

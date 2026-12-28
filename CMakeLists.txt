@@ -3729,7 +3729,9 @@ if(SCULPTFORGE_BUILD_TESTS)
       # Strokes on the picture with an alpha, the Stencil and Roll, against the same strokes with the brush on the mesh.
       add_test(NAME ui_picture_stroke_stamps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_stamp_take.py
                                                      $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/stamp-take)
-      set_tests_properties(ui_picture_stroke_stamps PROPERTIES LABELS ui TIMEOUT 900 RUN_SERIAL TRUE)
+      add_test(NAME ui_picture_stroke_stamps_clay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_stamp_take.py
+                                                          $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/stamp-take-clay clay)
+      set_tests_properties(ui_picture_stroke_stamps ui_picture_stroke_stamps_clay PROPERTIES LABELS ui TIMEOUT 900 RUN_SERIAL TRUE)
       # Strokes on the picture in the unlit view, a split view and at another view resolution (only the app's own loop paints there).
       add_test(NAME ui_picture_stroke_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_views_take.py
                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes
