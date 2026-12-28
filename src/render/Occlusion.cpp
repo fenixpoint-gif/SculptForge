@@ -222,11 +222,14 @@ void main() {
 const char* kMergeFS = R"(#version 330 core
 uniform sampler2D uTaken, uDrawn, uDrawnDepth, uBehind, uHeld;
 uniform int uUse, uHasBehind;
+uniform vec4 uBack;  // the projection's way back from a depth to view z: the inverse's third and fourth rows, at the middle of the view
+uniform float uAway; // view units a point must have gone in depth to count: half a pixel's width at the model
+float zOf(float d) { float n = d * 2.0 - 1.0; return (uBack.x * n + uBack.y) / (uBack.z * n + uBack.w); }
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     float d = texelFetch(uTaken, p, 0).r;
     // Only where the picture's own depth says the point has gone elsewhere: at an edge its depth (the pixel's middle) is not the view's (a sample's).
-    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7 && abs(texelFetch(uDrawnDepth, p, 0).r - texelFetch(uHeld, p, 0).r) > 1e-5) {
+    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7 && abs(zOf(texelFetch(uDrawnDepth, p, 0).r) - zOf(texelFetch(uHeld, p, 0).r)) > uAway) {
         d = texelFetch(uDrawnDepth, p, 0).r;
         if (uHasBehind == 1) d = min(d, texelFetch(uBehind, p, 0).r);
     }
@@ -524,6 +527,9 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
         gl::ActiveTexture(GL_TEXTURE0 + GLenum(i)), gl::BindTexture(GL_TEXTURE_2D, in[i]);
     }
     gl::Uniform1i(gl::GetUniformLocation(mergeProg_, "uHasBehind"), m.behind ? 1 : 0);
+    const glm::mat4 back = glm::inverse(proj);
+    gl::Uniform4f(gl::GetUniformLocation(mergeProg_, "uBack"), back[2][2], back[3][2], back[2][3], back[3][3]);
+    gl::Uniform1f(gl::GetUniformLocation(mergeProg_, "uAway"), 0.5f * 2.0f * (proj[3][3] > 0.5f ? 1.0f : 0.5f * p.depthRange) / (proj[1][1] * viewport.w));
     const GLint use = gl::GetUniformLocation(mergeProg_, "uUse");
     gl::Uniform1i(use, 0);
     gl::DrawArrays(GL_TRIANGLES, 0, 3);
