@@ -179,7 +179,7 @@ Result compare(const Case& c) {
                 glm::vec3 by(0.0f);
                 if (!one.offset(p, by)) continue;
                 out.farthest = std::max(out.farthest, glm::length(by) / one.reach());
-                out.said = std::max(out.said, glm::length(by) / one.rule->most(one, 0.0f));
+                if (one.rule) out.said = std::max(out.said, glm::length(by) / one.rule->most(one, 0.0f)); // (Clay, printed beside, has none)
                 at[i] += by, note[i] = p.note;
             }
     }
