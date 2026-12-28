@@ -640,7 +640,8 @@ TEST(screen_sculpt_trim_on_thin_sheets_is_no_thinner_than_todays) {
 
 // A thin strap by itself, curved, as a part laid over a body is: artist-qa's (outer wall at 1.04, the inner one `thick` deeper, the walls on one grid). One
 // stroke along it with the pen's own points, the app's way: both walls go the way asked, together, and the strap keeps its thickness.
-void strapByItself(float thick, BrushType brush, bool carve, size_t each) {
+// `edge`: the stroke runs along the strap's upper edge, where the strap has to lift toward the artist, not grow wider.
+void strapByItself(float thick, BrushType brush, bool carve, size_t each, bool edge = false) {
     constexpr uint32_t a = 361, b = 121, n = a * b;
     Mesh start;
     for (const float radius : {1.04f, 1.04f - thick})
@@ -674,7 +675,8 @@ void strapByItself(float thick, BrushType brush, bool carve, size_t each) {
     v.proj = glm::perspective(0.55f, 1.0f, 0.1f, 10.0f);
     v.width = v.height = kSize;
     const float r = kBrush * (v.proj[1][1] * 0.5f * kSize) / (4.0f - 1.04f);
-    const auto along = [](float t) { return glm::vec3(t, 0.0f, std::sqrt(1.04f * 1.04f - t * t)); };
+    const float y = edge ? 1.04f * std::sin(glm::radians(19.5f)) : 0.0f;
+    const auto along = [y](float t) { return glm::vec3(t, y, std::sqrt(1.04f * 1.04f - t * t - y * y)); };
 
     Mesh today = start, ours = start;
     {
@@ -729,9 +731,15 @@ void strapByItself(float thick, BrushType brush, bool carve, size_t each) {
         }
         for (size_t i = 0; i < 2 * size_t(n); ++i) wrong += d[i] * asked < 0.0f && std::abs(d[i]) > 0.05f * std::abs(outer);
         const float ratio = sumOuter != 0.0f ? sumInner / sumOuter : 0.0f;
+        float wider = 0.0f; // (the upper rim, out in the strap's own plane: toward more latitude)
+        for (size_t i = 0; i < a; ++i) {
+            const size_t at = (b - 1) * size_t(a) + i;
+            const glm::vec3 up = glm::normalize(start.positions[at]), north = glm::normalize(glm::vec3(0.0f, 1.0f, 0.0f) - up * up.y);
+            wider = std::max(wider, glm::dot(m->positions[at] - start.positions[at], north));
+        }
         const bool mine = m == &ours;
-        std::printf("  STRAP %.3f %-8s %-6s each %zu %-5s: outer %+.4f inner %+.4f, inner/outer %.2f, wrong way %zu, thickness least %.2f, crossed %zu\n", double(thick),
-                    brush == BrushType::Clay ? "Clay" : "Standard", carve ? "carved" : "raised", each, mine ? "ours" : "today", double(outer), double(inner), double(ratio),
+        std::printf("  STRAP %.3f %-4s %-8s %-6s each %zu %-5s: rim wider %.4f, outer %+.4f inner %+.4f, inner/outer %.2f, wrong way %zu, thickness least %.2f, crossed %zu\n", double(thick),
+                    edge ? "edge" : "mid", brush == BrushType::Clay ? "Clay" : "Standard", carve ? "carved" : "raised", each, mine ? "ours" : "today", double(wider), double(outer), double(inner), double(ratio),
                     wrong, double(thin), crossed);
         if (!mine) continue;
         CHECK(wrong == 0);
@@ -746,6 +754,7 @@ void straps(float thick) {
     for (const BrushType brush : {BrushType::Standard, BrushType::Clay})
         for (const bool carve : {false, true})
             for (const size_t each : {size_t(1), size_t(8)}) strapByItself(thick, brush, carve, each);
+    for (const size_t each : {size_t(1), size_t(8)}) strapByItself(thick, BrushType::Standard, false, each, true);
 }
 
 TEST(screen_sculpt_strap_by_itself_20_thousandths) { straps(0.020f); }
