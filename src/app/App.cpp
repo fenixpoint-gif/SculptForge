@@ -1354,6 +1354,7 @@ int App::run() {
     if (!options_.benchmarkScript.empty()) { // a take, in real time in this loop (BenchTake.cpp)
         if (!startTake()) return 1;
     } else if (options_.benchmark) startProofMode(); // runs in this loop (ProofMode.cpp)
+    if (!drawingThreadFirst()) SDL_Log("The drawing thread stays at the workers' priority: the system refuses more");
     if (g_wakeEvent == 0) g_wakeEvent = SDL_RegisterEvents(1);
     restorePanelWindows(); // the panels last session kept in windows of their own (PanelWindows.cpp)
     // Dabs are queued and placed within a time budget each frame (strokeTo). SF_STROKE_IMMEDIATE=1 places them all
@@ -1878,6 +1879,7 @@ int App::run() {
         renderer_.setPictureAhead(screenFirstAhead(), screenFirstSoon());
         screenFirstWaiting();
         drawSceneViews(fbW, fbH, samples); // the view, or both panes of a split view (SplitView.cpp)
+        undoFrameDrawn(fbW, fbH, samples);
         if (static const bool watch = std::getenv("SF_AFTER_LIFT_FRAMES") != nullptr; watch) afterLiftWatch();
         if (pictureFrame_ == PictureFrame::Asked) pictureFrame_ = PictureFrame::Drawn, redrawIn(0.0);
         if (std::exchange(viewShotAsked_, false))
@@ -4053,7 +4055,7 @@ void App::strokeTo(float x, float y) {
     const bool rolling = rollStroke_ && rollTiler_.active();
     float spacing = rolling ? rollTilePx(radiusPx_) : dabSpacingPx(radiusPx_, recipe ? recipe->spacing : 0.15f); // (tiny brushes: closer)
     const float p0 = lastStrokePressure_, p1 = strokePressure();
-    if (screenFirst_ == ScreenFirst::Waiting) { // (the picture or the mesh, and their steps differ: cut in drainStrokeDabs)
+    if (screenFirst_ == ScreenFirst::Waiting && !rolling) { // (the picture or the mesh, and their steps differ: cut in drainStrokeDabs; Roll's tiles don't)
         waitingSamples_.push_back({x, y, p0, p1, spacing, interactiveStrokes_ && !straight_.active, dabQueue_.keeping()});
         lastX_ = x;
         lastY_ = y;
@@ -4107,7 +4109,8 @@ void App::notePressDab() {
     pressAt_ = 0, pictureWaited_ = nullptr;
 }
 
-float App::pictureSpacing(float whole) const { return std::max(whole * 0.2f, 1.0f); }
+// (A stamp is laid whole, where the brush on the mesh lays it.)
+float App::pictureSpacing(float whole) const { return screenFirstShaped() ? whole : std::max(whole * 0.2f, 1.0f); }
 
 void App::cutWaitingSamples() {
     strokeScratch_.clear();
@@ -4231,6 +4234,7 @@ void App::dabAt(float x, float y, float pressure, bool stamp, bool roll, float r
     std::vector<uint8_t>* hitProbe = dabView_ ? dabView_->hitProbe : strokeProbe_ ? strokeHitProbe_ : nullptr;
     if (hitProbe) hitProbe->push_back(1); // (0 below when the dab finds no surface)
     if (screenFirst_ == ScreenFirst::Painting) {
+        pictureTile_ = roll, pictureTileAngle_ = rollAngle;
         if (!screenFirstDab(x, y, pressure) && hitProbe) hitProbe->back() = 0;
         return;
     }
@@ -4405,12 +4409,7 @@ void App::flushGrab() {
 
 void App::endStroke() {
     flushGrab(); // (Move: the last samples' move)
-    if (rollTiler_.active()) { // Roll: the last tile, when half a tile or more is left (or the only one: a click)
-        rollScratch_.clear();
-        rollTiler_.end(lastX_, lastY_, lastStrokePressure_, rollTilePx(radiusPx_), rollScratch_);
-        for (const PathDab& d : rollScratch_) queueDab(d);
-        rollScratch_.clear();
-    }
+    rollLastTile();
     rollStroke_ = false;
     if (screenFirst_ != ScreenFirst::Off || !pictureStrokes_.empty())
         if (screenFirstFlush()) return; // (strokes on the picture: all on the mesh, each its undo step)
@@ -4440,6 +4439,13 @@ void App::runCommand(const std::string& name, const Args& args) {
     // A Push along curve drag holds vertex indices of the Part and shows a preview on it: a command (a key, the AI link)
     // that lands mid-drag drops the drag first, so it never remeshes, switches or saves under it.
     if (tubeDrag_.pushing) tubeCancel();
+    // A stroke not on the mesh yet goes at once, whoever asks, and comes back as it was: nobody waits for what is thrown away.
+    if ((name == "undo" && screenFirstUndo()) || (name == "redo" && screenFirstRedo())) {
+        crashlog::action(name);
+        status_ = name == "undo" ? "Undone" : "Redone";
+        lastCommandOk_ = true;
+        return;
+    }
     if (interactiveCommand_ > 0 && macros_.runDepth == 0 && commandSource_.empty() && (strokeDraining() || !drainQueue_.empty())) {
         drainQueue_.emplace_back(name, args);
         status_ = drainStatus();

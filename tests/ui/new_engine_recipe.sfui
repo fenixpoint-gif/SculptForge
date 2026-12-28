@@ -1,34 +1,44 @@
 # cold (the number of points that counts as heavy is read once per process: a warm server would keep the last test's)
-# Recipe brushes on a heavy model (here: any model, SF_SCREEN_FIRST_VERTICES=1000, CMakeLists.txt): the new engine takes one it has the formula for, and
-# never through a mask; the others, and a masked model, go the way they did before. Undo takes each stroke back.
+# Recipe brushes on a heavy model (here: any model, SF_SCREEN_FIRST_VERTICES=1000, CMakeLists.txt): painted on the picture, with and without an alpha,
+# shown while the pen is down and laid on the mesh; one with a pull the engine lacks, and a masked model, go the way they did before. Undo is exact.
 wait_idle
 expect_value picture_strokes == 1
 snapshot_start
-interactive_strokes on
 key x
 wait 0.2
 expect_value symmetry_x == 0
-run brush_use name="Stone Carve"
-wait 0.2
-stroke 0.45 0.45 0.55 0.5 0.3
 wait_idle
-expect_no_text "as before: this brush"
-expect_no_text "as before: a brush option"
-expect_no_text "as before: strong stroke"
-shot 01-taken
+interactive_strokes picture
+brush_size 60
+run brush_use name="Stone Carve"
+wait 0.3
+shot 00-before
+stroke 0.38 0.45 0.62 0.50 0.4 hold
+shot 01-pen-down
+release
+wait_value picture_strokes_laid == 1
+expect_value picture_strokes_before == 0
+expect_value mesh_moved > 0
+shot 02-on-the-mesh
+run brush_use name="Rivet Row"
+wait 0.3
+stroke 0.38 0.58 0.62 0.62 0.4 hold
+shot 03-alpha-pen-down
+release
+wait_value picture_strokes_laid == 2
+expect_value picture_strokes_before == 0
+shot 04-alpha-on-the-mesh
 run brush_use name="Clay Drag"
-wait 0.2
+wait 0.3
 stroke 0.45 0.55 0.55 0.6 0.3
 wait_idle
 expect_text "as before: this brush"
-shot 02-not-taken
 run brush_use name="Stone Carve"
 run mask_all
-wait 0.2
+wait 0.3
 stroke 0.45 0.45 0.55 0.5 0.3
 wait_idle
 expect_text "as before: a mask"
-shot 03-masked
 # every stroke is one the undo takes back to the bit
 undo_all
 wait_idle

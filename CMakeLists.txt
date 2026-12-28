@@ -165,10 +165,14 @@ add_library(sculptforge_core STATIC
   src/core/StrokeSynth.cpp
   src/core/ModifierBrush.cpp
   src/core/SculptBatch.cpp
+  src/core/ScreenAlpha.cpp
   src/core/ScreenSculpt.cpp
   src/core/ScreenSculptAgain.cpp
+  src/core/ScreenSculptAhead.cpp
+  src/core/ScreenSculptAheadWorker.cpp
   src/core/ScreenSculptLay.cpp
   src/core/ScreenSculptRay.cpp
+  src/core/ScreenSculptRayBoxes.cpp
   src/core/ScreenSculptWait.cpp
   src/core/ScreenSculptRecipe.cpp
   src/core/ScreenSculptMirror.cpp
@@ -944,6 +948,7 @@ if(SCULPTFORGE_BUILD_APP)
     src/app/RadialMenu.cpp
     src/app/StrokePopup.cpp
     src/app/ScreenFirst.cpp
+    src/app/ScreenFirstAlpha.cpp
     src/app/ScreenFirstParts.cpp
     src/render/GL.cpp
     src/render/ScreenStroke.cpp
@@ -2317,7 +2322,7 @@ if(SCULPTFORGE_BUILD_TESTS)
     # (the same with the picture moved by the processor, as where the card can't)
     sculptforge_ui_test(engine_parts_processor engine_parts)
     set_tests_properties(ui_engine_parts_processor PROPERTIES ENVIRONMENT "SF_SCREEN_FIRST_VERTICES=1000;SF_PICTURE_SOFTWARE=1;SF_PICTURE_CARD=0;SF_STROKE_BACKLOG=0")
-    set_tests_properties(ui_move_and_picture ui_picture_and_move PROPERTIES ENVIRONMENT "SF_SCREEN_FIRST=1;SF_SCREEN_FIRST_VERTICES=1000;SF_PICTURE_SOFTWARE=1")
+    set_tests_properties(ui_move_and_picture ui_picture_and_move ui_undo_waiting_strokes ui_undo_waiting_strokes_order ui_undo_waiting_strokes_place ui_picture_strokes_ahead PROPERTIES ENVIRONMENT "SF_SCREEN_FIRST=1;SF_SCREEN_FIRST_VERTICES=1000;SF_PICTURE_SOFTWARE=1")
     sculptforge_ui_test(new_engine_recipe new_engine_recipe --size 1440x900)
     set_tests_properties(ui_new_engine_button ui_new_engine_button_1440 ui_new_engine_recipe PROPERTIES ENVIRONMENT "SF_SCREEN_FIRST_VERTICES=1000;SF_PICTURE_SOFTWARE=1")
     sculptforge_ui_test(switch_2027_upgrade_1440 switch_2027_upgrade --size 1440x900)
@@ -3708,6 +3713,7 @@ if(SCULPTFORGE_BUILD_TESTS)
     set_property(TEST ui_after_lift_turned ui_after_lift_outline APPEND PROPERTY ENVIRONMENT "SF_TRIANGLE_BUDGET=100000;SF_PICTURE_LAY_DELAY_MS=400;SF_AFTER_LIFT_FRAMES=1")
     sculptforge_after_lift_take(targets after_lift_targets 64 "-2") # (a turn makes no new target for the view)
     set_property(TEST ui_after_lift_targets APPEND PROPERTY ENVIRONMENT "SF_FAST_NAVIGATION_TRIANGLES=100000;SF_PICTURE_LAY_DELAY_MS=400")
+    sculptforge_after_lift_take(tuning after_lift_tuning 64 "-2") # (frames of the picture measure no mesh)
     sculptforge_after_lift_take(levels_given_up after_lift_levels_given_up 64 "-2")
     sculptforge_after_lift_take(pictures after_lift_pictures 12 "-2") # (the little pictures of the Parts and the silhouette wait for a stroke on its way)
     sculptforge_after_lift_take(still after_lift_still 12 "-2") # (a Still Render under way: with the stroke, not without it)
@@ -3724,6 +3730,10 @@ if(SCULPTFORGE_BUILD_TESTS)
       add_test(NAME bench_take_refuses_files COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_take_refuses.py
                                                      $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/take-refuses)
       set_tests_properties(bench_take_refuses_files PROPERTIES LABELS ui TIMEOUT 240 RUN_SERIAL TRUE)
+      # Strokes on the picture with an alpha, the Stencil and Roll, against the same strokes with the brush on the mesh.
+      add_test(NAME ui_picture_stroke_stamps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_stamp_take.py
+                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/stamp-take)
+      set_tests_properties(ui_picture_stroke_stamps PROPERTIES LABELS ui TIMEOUT 900 RUN_SERIAL TRUE)
       # Strokes on the picture in the unlit view, a split view and at another view resolution (only the app's own loop paints there).
       add_test(NAME ui_picture_stroke_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_views_take.py
                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes
@@ -3740,6 +3750,11 @@ if(SCULPTFORGE_BUILD_TESTS)
                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes
                                                     ${CMAKE_CURRENT_BINARY_DIR}/quick-take)
       set_tests_properties(ui_picture_stroke_quick PROPERTIES LABELS ui TIMEOUT 600 RUN_SERIAL TRUE)
+      # Undo of a stroke that waits for the mesh: what every frame after it shows.
+      add_test(NAME ui_picture_stroke_undo COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_undo_take.py
+                                                   $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes
+                                                   ${CMAKE_CURRENT_BINARY_DIR}/undo-take)
+      set_tests_properties(ui_picture_stroke_undo PROPERTIES LABELS "ui;nightly" TIMEOUT 900 RUN_SERIAL TRUE)
       # The picture taken while the pen rests: the same as at the press, once a rest; thrown away as soon as anything it shows has changed.
       add_test(NAME ui_picture_stroke_ahead COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_quick_take.py
                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes
