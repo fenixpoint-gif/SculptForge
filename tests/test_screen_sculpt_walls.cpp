@@ -637,3 +637,117 @@ TEST(screen_sculpt_trim_on_thin_sheets_is_no_thinner_than_todays) {
                 CHECK(ours.turned <= today.turned);
             }
 }
+
+// A thin strap by itself, curved, as a part laid over a body is: artist-qa's (outer wall at 1.04, the inner one `thick` deeper, the walls on one grid). One
+// stroke along it with the pen's own points, the app's way: both walls go the way asked, together, and the strap keeps its thickness.
+void strapByItself(float thick, BrushType brush, bool carve, size_t each) {
+    constexpr uint32_t a = 361, b = 121, n = a * b;
+    Mesh start;
+    for (const float radius : {1.04f, 1.04f - thick})
+        for (uint32_t j = 0; j < b; ++j)
+            for (uint32_t i = 0; i < a; ++i) {
+                const float lo = glm::radians(-60.0f + 120.0f * float(i) / (a - 1)), la = glm::radians(-20.0f + 40.0f * float(j) / (b - 1));
+                start.positions.push_back(radius * glm::vec3(std::cos(la) * std::sin(lo), std::sin(la), std::cos(la) * std::cos(lo)));
+            }
+    for (uint32_t j = 0; j + 1 < b; ++j)
+        for (uint32_t i = 0; i + 1 < a; ++i) {
+            const uint32_t q = j * a + i;
+            start.triangles.push_back({q, q + 1, q + 1 + a}), start.triangles.push_back({q, q + 1 + a, q + a});
+            start.triangles.push_back({n + q, n + q + 1 + a, n + q + 1}), start.triangles.push_back({n + q, n + q + a, n + q + 1 + a});
+        }
+    std::vector<uint32_t> ring;
+    for (uint32_t i = 0; i < a; ++i) ring.push_back(i);
+    for (uint32_t j = 2; j <= b; ++j) ring.push_back(j * a - 1);
+    for (uint32_t i = a - 1; i-- > 0;) ring.push_back((b - 1) * a + i);
+    for (uint32_t j = b - 2; j > 0; --j) ring.push_back(j * a);
+    for (size_t k = 0; k < ring.size(); ++k) {
+        const uint32_t p = ring[k], q = ring[(k + 1) % ring.size()];
+        start.triangles.push_back({p, p + n, q + n}), start.triangles.push_back({p, q + n, q});
+    }
+    start.rebuildTopology();
+    start.recomputeAllNormals();
+
+    constexpr float kBrush = 0.122f;
+    const glm::vec3 eye(0.0f, 0.0f, 4.0f);
+    ScreenSculpt::View v;
+    v.view = glm::lookAt(eye, glm::vec3(0.0f, 0.0f, 0.75f), glm::vec3(0.0f, 1.0f, 0.0f));
+    v.proj = glm::perspective(0.55f, 1.0f, 0.1f, 10.0f);
+    v.width = v.height = kSize;
+    const float r = kBrush * (v.proj[1][1] * 0.5f * kSize) / (4.0f - 1.04f);
+    const auto along = [](float t) { return glm::vec3(t, 0.0f, std::sqrt(1.04f * 1.04f - t * t)); };
+
+    Mesh today = start, ours = start;
+    {
+        BVH tree;
+        tree.build(today);
+        Sculptor sc;
+        CHECK(sc.beginStroke(today, "Sculpt"));
+        for (float t = -0.255f; t <= 0.255f; t += kBrush * 0.15f) {
+            const glm::vec3 way = glm::normalize(along(t) - eye);
+            RayHit hit;
+            if (!tree.raycast(today, eye, way, hit)) continue;
+            DabParams p;
+            p.center = eye + way * hit.t, p.viewDir = {0.0f, 0.0f, -1.0f}, p.eye = eye, p.radius = kBrush, p.strength = 0.5f, p.invert = carve;
+            sc.dab(today, tree, brush, p, Symmetry{false, false, false});
+        }
+        sc.endStroke();
+    }
+    {
+        ScreenSculpt pic;
+        ScreenSculpt::Scratch scratch;
+        CHECK(pic.begin(v, depthOf(ours, v)));
+        pic.ground(ours, each);
+        for (float t = -0.255f; t <= 0.255f; t += kBrush * 0.15f) {
+            const glm::vec4 q = v.proj * v.view * glm::vec4(along(t), 1.0f);
+            const glm::vec2 at = (glm::vec2(q) / q.w * 0.5f + 0.5f) * float(kSize);
+            ScreenSculpt::Dab d;
+            d.x = at.x, d.y = at.y, d.radius = r, d.strength = 0.5f, d.invert = carve, d.brush = brush;
+            pic.dab(d);
+        }
+        std::vector<uint32_t> points;
+        std::vector<glm::vec3> moves;
+        pic.lay(ours, scratch, points, moves);
+        for (size_t k = 0; k < points.size(); ++k) ours.positions[points[k]] += moves[k];
+    }
+
+    const float asked = carve ? -1.0f : 1.0f;
+    for (const Mesh* m : {&today, &ours}) {
+        std::vector<float> d(2 * n);
+        float outer = 0.0f, inner = 0.0f, thin = 1e9f;
+        for (size_t i = 0; i < 2 * size_t(n); ++i) d[i] = glm::dot(m->positions[i] - start.positions[i], glm::normalize(start.positions[i]));
+        for (size_t i = 0; i < n; ++i) {
+            if (std::abs(d[i]) > std::abs(outer)) outer = d[i];
+            if (std::abs(d[n + i]) > std::abs(inner)) inner = d[n + i];
+        }
+        size_t wrong = 0, crossed = 0;
+        float sumOuter = 0.0f, sumInner = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            const float gap = glm::dot(m->positions[i] - m->positions[n + i], glm::normalize(start.positions[i])) / thick;
+            thin = std::min(thin, gap);
+            crossed += gap <= 0.0f;
+            if (std::abs(d[i]) > 0.2f * std::abs(outer)) sumOuter += d[i], sumInner += d[n + i];
+        }
+        for (size_t i = 0; i < 2 * size_t(n); ++i) wrong += d[i] * asked < 0.0f && std::abs(d[i]) > 0.05f * std::abs(outer);
+        const float ratio = sumOuter != 0.0f ? sumInner / sumOuter : 0.0f;
+        const bool mine = m == &ours;
+        std::printf("  STRAP %.3f %-8s %-6s each %zu %-5s: outer %+.4f inner %+.4f, inner/outer %.2f, wrong way %zu, thickness least %.2f, crossed %zu\n", double(thick),
+                    brush == BrushType::Clay ? "Clay" : "Standard", carve ? "carved" : "raised", each, mine ? "ours" : "today", double(outer), double(inner), double(ratio),
+                    wrong, double(thin), crossed);
+        if (!mine) continue;
+        CHECK(wrong == 0);
+        CHECK(ratio > 0.9f && ratio < 1.1f);
+        CHECK(thin >= 0.9f);
+        CHECK(crossed == 0);
+        if (brush == BrushType::Standard) CHECK(std::abs(outer) > 0.0218f && std::abs(outer) < 0.0266f);
+    }
+}
+
+void straps(float thick) {
+    for (const BrushType brush : {BrushType::Standard, BrushType::Clay})
+        for (const bool carve : {false, true})
+            for (const size_t each : {size_t(1), size_t(8)}) strapByItself(thick, brush, carve, each);
+}
+
+TEST(screen_sculpt_strap_by_itself_20_thousandths) { straps(0.020f); }
+TEST(screen_sculpt_strap_by_itself_10_thousandths) { straps(0.010f); }
+TEST(screen_sculpt_strap_by_itself_4_thousandths) { straps(0.004f); }
