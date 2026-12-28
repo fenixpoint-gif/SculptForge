@@ -308,6 +308,7 @@ bool OcclusionPass::programs() {
     occProg_ = buildProgram(kOccFS);
     blurProg_ = buildProgram(kBlurFS);
     compProg_ = buildProgram(kCompFS);
+    mergeProg_ = buildProgram(kMergeFS); // (relight()'s, with the others: none left for the first press to make)
     if (!occProg_ || !blurProg_ || !compProg_) {
         SDL_Log("View shadows and AO: not supported by this driver (shaders), left off");
         failed_ = true;
@@ -509,7 +510,7 @@ bool OcclusionPass::unkept(GLuint resolveFbo, int width, int height) const {
 GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const glm::mat4& proj, const glm::vec4& viewport) {
     const int width = keptW_, height = keptH_;
     if ((!p.ao && !p.shadows) || !keptFbo_[0] || !ensure(width, height)) return 0;
-    if (!mergeProg_ && !(mergeProg_ = buildProgram(kMergeFS))) return 0;
+    if (!mergeProg_) return 0;
     // The depths as they are now.
     gl::Disable(GL_BLEND);
     gl::BindVertexArray(vao_);
