@@ -138,7 +138,7 @@ def main():
         print(f"MATERIAL {name:14s} wrong {100 * share:5.1f} % of the change, {pixels} pixels, changed by {change:.1f} of 255")
         if plain is None:
             plain = share
-        if pixels < 500 or share > min(1.5 * plain + 0.02, 0.15):
+        if pixels < 500 or share > (0.10 if SHADOWS else min(1.5 * plain + 0.02, 0.15)):
             fails.append(f"{name}: the picture is off by {100 * share:.1f} % of the change (a plain Lit Sphere: {100 * plain:.1f} %), {pixels} pixels")
     for f in fails:
         print("FAIL", f)
