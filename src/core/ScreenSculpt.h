@@ -238,6 +238,7 @@ public:
         };
         // Both sides' moves as one sum from the same place, so a point and its image get the same bits and one on the plane stays on it.
         bool offset(const Point& p, const Image* image, glm::vec3& by) const;
+        glm::vec3 heightAt(const Point& p) const; // where p's height over the plane is taken: its own place, or on a thin sheet's far wall that much further forward (its distance from the dab is always its own)
         bool offset(const Point& p, glm::vec3& by) const; // its move of p, its share and p's weight taken. False: outside the dab, or p is held
         // Before a dab moves a point: Point::from, set if the dab (or its image's) finds it far below its plane and it keeps no place yet. take() and carry()
         // do it; whoever keeps points between dabs keeps `from` with them.
@@ -258,6 +259,15 @@ public:
         float reach = 1.0f;   // how far it goes, of the radius
         bool normals = false; // it reads Point::normal: kept up from dab to dab (three times the work), else not
         bool remembers = false; // it keeps Point::note
+        // How far a dab moves a point. One of the two MUST be said: the pen's ray goes by it, and without it walks through all of the model under the brush at every
+        // dab (a second and more at 28 million triangles). takes() leaves out a brush that says neither; tests/test_screen_sculpt_ray.cpp holds each to its word.
+        bool partly = false;  // it is PlaneKernel::offsetWith by a share of its own, 0 to 1 (an alpha, the Stencil): no farther than by the brush itself
+        float goes = -1.0f;   // the most any point goes by one dab of full strength, in radii; below 0: not said
+        bool upright = false; // ... and only along the plane's normal, up or down
+        virtual bool says() const { return partly || goes >= 0.0f; }
+        // ... or this in place of `goes`, with says() (a brush that goes toward a place of each point's own): the most any point goes by dab d, in the mesh's units. `gone`:
+        // the farthest any point under it can have gone since the stroke began.
+        virtual float most(const OnMesh& d, [[maybe_unused]] float gone) const { return goes * d.kernel.r; }
         bool weighs = false;  // it takes Point::weight itself (one that goes up to a height: a held share of each step would still get there)
         virtual ~Rule() = default;
         // As OnMesh::offset, for a point within reach; the kernel has the plane, the stroke's direction, strength and sign.
@@ -276,6 +286,10 @@ public:
     };
     static const Rule* ruleOf(BrushType brush); // null: PlaneKernel's formula, or none (takes())
     static bool takes(BrushType brush);         // brushes with a formula here
+    static bool takes(BrushType brush, const Rule* rule) { return rule ? rule->says() : takes(brush); } // ... with a rule its dabs bring; to be asked before the press
+    // Who moves the picture under such a stroke: the card, if its shaders have the formula (packed()), else the processor, pixel by pixel. The app goes by this and nothing
+    // else, so that no stroke is on a picture nobody moves (tests/test_screen_sculpt_shown.cpp). `rule`: what its dabs bring.
+    static bool onCard(BrushType brush, const Rule* rule = nullptr);
     // After roam(): every stroke since begin(), this one last, and each one's dabs in order. A point of the picture (start(), place()) takes them one after the
     // other (OnMesh::offset), Point::from being where it lay as that stroke began, its note 0 there.
     struct Stroke {

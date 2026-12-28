@@ -53,6 +53,13 @@ bool ScreenSculpt::packed(const OnMesh& dab, std::array<glm::vec4, 5>& out, cons
     return true;
 }
 
+bool ScreenSculpt::onCard(BrushType brush, const Rule* rule) {
+    OnMesh d;
+    d.kernel.type = brush, d.rule = rule ? rule : ruleOf(brush);
+    std::array<glm::vec4, 5> five;
+    return packed(d, five);
+}
+
 ScreenSculpt::Waiting ScreenSculpt::waiting(std::span<const ScreenSculpt* const> strokes) {
     struct One {
         std::array<glm::vec4, 5> five;
