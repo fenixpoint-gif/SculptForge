@@ -45,14 +45,14 @@ struct Around {
 // No point goes farther by this dab.
 float most(const ScreenSculpt::OnMesh& d) {
     const PlaneKernel& k = d.kernel;
-    if (d.rule) return d.reach();
-    const float s = k.s * d.share;
+    if (d.rule && !d.rule->partly) return d.reach();
+    const float s = k.s * d.share * (d.rule ? std::max(d.rule->reach, 1.0f) : 1.0f); // (a pinch from an alpha's corner goes by that much more)
     switch (k.type) {
     case BrushType::Standard: return s * k.r * 0.06f;
     case BrushType::Crease: return s * k.r * 0.30f;
     case BrushType::Pinch: return s * k.r * 0.20f;
     case BrushType::SharpCrease: return s * k.r * 0.38f;
-    default: return (k.r + glm::length(k.center - k.areaCenter) + 0.05f * k.r) * d.share; // toward a plane: no farther than it is
+    default: return (d.reach() + glm::length(k.center - k.areaCenter) + 0.05f * k.r) * d.share; // toward a plane: no farther than it is
     }
 }
 
@@ -70,7 +70,7 @@ void carry(const ScreenSculpt::OnMesh& d, bool held, bool& kept, glm::vec3& lo, 
     glm::vec3 mid = 0.5f * (lo + hi), half = 0.5f * (hi - lo);
     const glm::vec3 farthest = glm::max(glm::abs(lo), glm::abs(hi));
     const float spare = 1e-6f * (std::max({farthest.x, farthest.y, farthest.z}) + reach); // (a point's way and the box's are summed in another order)
-    if (d.rule) { // nothing is known of a rule but that it reaches no farther than it reaches
+    if (d.rule && !d.rule->partly) { // nothing is known of a rule but that it reaches no farther than it reaches
         lo -= glm::vec3(reach + spare), hi += glm::vec3(reach + spare);
         return;
     }
@@ -82,7 +82,8 @@ void carry(const ScreenSculpt::OnMesh& d, bool held, bool& kept, glm::vec3& lo, 
         const float at = glm::dot(mid - p, n), by = glm::dot(half, glm::abs(n)) + spare;
         least = at - by, most = at + by;
     };
-    bool none = held; // the box may hold a point that stays
+    bool none = held || d.rule; // the box may hold a point that stays (under an alpha's black)
+    if (d.rule) nearest = 0.0f;  // ... or goes all the way at its rim: the falloff isn't the brush's
     if (k.type == BrushType::Clay) { // (far below its plane Clay measures a point by a place it kept: how near that is isn't known)
         float over, least, most;
         const glm::vec3 plane = k.clayPlane(over);
@@ -360,6 +361,8 @@ bool MeshRay::cast(const glm::vec3& from, const glm::vec3& way, RayHit& hit, boo
     hit.normal = len > 0.0f ? n / len : -way;
     return true;
 }
+
+size_t MeshRay::looked() const { return s_ ? s_->nodes.size() : 0; }
 
 void MeshRay::ask(std::span<const uint32_t> points) {
     State& s = *s_;

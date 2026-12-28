@@ -82,7 +82,7 @@ float ScreenAlpha::through(const glm::vec3& x, float apart) const {
 void shapeDab(ScreenSculpt::Dab& d, ScreenAlpha shape, float height) {
     auto rule = std::make_shared<Shaped>();
     if (shape.stencil && !shape.stencil->active()) shape.stencil = nullptr;
-    rule->reach = shape.reach();
+    rule->reach = shape.reach(), rule->partly = true;
     rule->pixels = std::max(d.radius, 1.0f) * rule->reach;
     if (shape.stencil && shape.stencil->size > 0.0f && height > 0.0f) rule->stencilEach = rule->pixels / height / shape.stencil->size * float(shape.stencil->image->height); // (StencilView::setSpacing)
     rule->shape = std::move(shape);

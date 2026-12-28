@@ -43,6 +43,7 @@ public:
     // (tests) How often a corner, moved by the added dabs, lies outside its node's box or one above it, each box as the dabs alone widened it. Call it
     // before any cast(), which takes boxes from the corners.
     size_t outside();
+    size_t looked() const; // (tests) how many of the tree's nodes the casts have come to: the work, whatever the machine
     bool ready() const; // between begin() and end()
     void end();
 

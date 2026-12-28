@@ -2,6 +2,7 @@
 #include "TestHarness.h"
 #include "core/BVH.h"
 #include "core/Primitives.h"
+#include "core/ScreenAlpha.h"
 #include "core/ScreenSculptLeans.h"
 #include "core/ScreenSculptRay.h"
 
@@ -188,6 +189,87 @@ TEST(mesh_ray_boxes_hold_every_corner) {
             std::printf("boxes: brush %d%s: %zu corners outside\n", int(type), invert ? " inverted" : "", out);
             CHECK(out == 0);
         }
+}
+
+// The same with an alpha, whose corners reach past the brush's radius and whose white goes all the way at its rim.
+TEST(mesh_ray_boxes_hold_every_corner_under_an_alpha) {
+    const Mesh start = makeTorus(192, 2.0f);
+    BVH tree;
+    tree.build(start);
+    const ScreenSculpt::Weight any = [](uint32_t v) { return float((uint64_t(v) * 0x9E3779B97F4A7C15ull >> 32) % 1001) / 1000.0f; };
+    ScreenAlpha shape;
+    shape.alpha = std::make_shared<BrushAlpha>(BrushAlpha::square());
+    for (const BrushType type : {BrushType::Standard, BrushType::Clay, BrushType::Flatten, BrushType::Trim, BrushType::Crease, BrushType::Pinch, BrushType::SharpCrease})
+        for (const bool invert : {false, true}) {
+            MeshRay ray;
+            ray.begin(start, tree, any);
+            std::vector<std::shared_ptr<const ScreenSculpt::Rule>> held;
+            for (int k = 0; k < 200; ++k) {
+                const size_t v = size_t(k % 40) * 31;
+                DabParams p;
+                p.center = start.positions[v], p.viewDir = -start.normals[v], p.radius = k % 3 ? 0.2f : 0.45f, p.strength = 1.0f, p.invert = invert;
+                p.strokeDelta = glm::vec3(0.0f, 0.0f, 1.0f);
+                ScreenSculpt::Dab laid;
+                laid.radius = 40.0f, laid.focal = -1.0f; // (flat to the corners)
+                shapeDab(laid, shape, 500.0f);
+                held.push_back(laid.rule);
+                ScreenSculpt::OnMesh d;
+                p.focal = -1.0f;
+                d.kernel = PlaneKernel::forDab(type, p, start.normals[v], start.positions[v]);
+                d.rule = laid.rule.get();
+                ray.add(d);
+            }
+            const size_t out = ray.outside();
+            std::printf("boxes: an alpha, brush %d%s: %zu corners outside\n", int(type), invert ? " inverted" : "", out);
+            CHECK(out == 0);
+        }
+}
+
+// What the pen's cast looks at after a few dabs. Taken for a rule nothing is known of, an alpha's boxes grew by its whole reach at every dab, and each cast went
+// through all the model under them: seconds a dab at 28 million triangles.
+TEST(mesh_ray_an_alpha_costs_no_more_looks_than_the_round_brush) {
+    const Mesh start = makeTorus(640, 2.0f);
+    BVH tree;
+    tree.build(start);
+    ScreenAlpha shape;
+    shape.alpha = std::make_shared<BrushAlpha>(BrushAlpha::square());
+    const auto looks = [&](bool alpha, bool known) {
+        MeshRay ray;
+        ray.begin(start, tree);
+        std::vector<std::shared_ptr<ScreenSculpt::Rule>> held;
+        struct Unknown : ScreenSculpt::Rule { // the same dab, as a rule nothing is known of
+            const ScreenSculpt::Rule* of = nullptr;
+            glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override { return of->offset(d, p); }
+        };
+        std::vector<std::shared_ptr<const ScreenSculpt::Rule>> own;
+        for (int k = 0; k < 24; ++k) {
+            const float at = -0.4f + 0.04f * float(k);
+            const glm::vec3 way(0.0f, -1.0f, 0.0f);
+            RayHit hit;
+            if (!ray.cast(glm::vec3(std::cos(at), 3.0f, std::sin(at)), way, hit)) continue;
+            DabParams p;
+            p.center = hit.position, p.viewDir = way, p.radius = 0.25f, p.strength = 0.5f, p.strokeDelta = glm::vec3(0.0f, 0.0f, 1.0f);
+            ScreenSculpt::OnMesh d;
+            d.kernel = PlaneKernel::forDab(BrushType::Standard, p, hit.normal, hit.position);
+            if (alpha) {
+                ScreenSculpt::Dab laid;
+                laid.radius = 40.0f;
+                shapeDab(laid, shape, 500.0f);
+                own.push_back(laid.rule), d.rule = laid.rule.get();
+                if (!known) {
+                    auto u = std::make_shared<Unknown>();
+                    u->of = d.rule, u->reach = d.rule->reach, held.push_back(u), d.rule = u.get();
+                }
+            }
+            ray.add(d);
+        }
+        return ray.looked();
+    };
+    const size_t round = looks(false, true), alpha = looks(true, true), unknown = looks(true, false);
+    std::printf("nodes looked at, 24 dabs: round %zu, an alpha %zu, as a rule nothing is known of %zu\n", round, alpha, unknown);
+    CHECK(round > 0);
+    CHECK(alpha <= 3 * round);
+    CHECK(unknown > 3 * alpha); // (the fault this is here for)
 }
 
 // Clay built up on one place at full Intensity: points it brought up from deep below its plane are still measured by where they began.

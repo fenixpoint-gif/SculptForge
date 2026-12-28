@@ -243,6 +243,7 @@ public:
         float reach = 1.0f;   // how far it goes, of the radius
         bool normals = false; // it reads Point::normal: kept up from dab to dab (three times the work), else not
         bool remembers = false; // it keeps Point::note
+        bool partly = false;  // it is PlaneKernel::offsetWith by a share of its own, 0 to 1 (an alpha, the Stencil): so no point goes farther than by the brush itself
         bool weighs = false;  // it takes Point::weight itself (one that goes up to a height: a held share of each step would still get there)
         virtual ~Rule() = default;
         // As OnMesh::offset, for a point within reach; the kernel has the plane, the stroke's direction, strength and sign.
