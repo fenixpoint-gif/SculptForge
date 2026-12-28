@@ -166,6 +166,7 @@ add_library(sculptforge_core STATIC
   src/core/ModifierBrush.cpp
   src/core/SculptBatch.cpp
   src/core/ScreenAlpha.cpp
+  src/core/StampPack.cpp
   src/core/ScreenSculpt.cpp
   src/core/ScreenSculptAgain.cpp
   src/core/ScreenSculptAhead.cpp
@@ -1467,6 +1468,12 @@ if(SCULPTFORGE_BUILD_TESTS)
     target_link_libraries(picture_shade PRIVATE sculptforge_core SDL3::SDL3)
     add_test(NAME picture_shade COMMAND picture_shade)
     set_tests_properties(picture_shade PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen")
+    # What the card does with a dab that has a rule of its own, place by place beside the rule itself, for every part of render/RuleShader.h.
+    add_executable(rule_shader tests/tools/rule_shader.cpp src/render/GL.cpp)
+    target_include_directories(rule_shader PRIVATE src)
+    target_link_libraries(rule_shader PRIVATE sculptforge_core SDL3::SDL3)
+    add_test(NAME rule_shader COMMAND rule_shader)
+    set_tests_properties(rule_shader PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen")
   endif()
   if(SCULPTFORGE_BUILD_APP) # the start-up splash by each of its three ways onto the window (surface, renderer, software), on SDL's dummy driver
     add_test(NAME splash_paths COMMAND sculptforge --splash-selftest)

@@ -30,6 +30,8 @@
 
 namespace sf {
 
+class StampPack; // core/StampPack.h
+
 class LayAhead;
 
 class ScreenSculpt {
@@ -272,6 +274,11 @@ public:
         virtual ~Rule() = default;
         // As OnMesh::offset, for a point within reach; the kernel has the plane, the stroke's direction, strength and sign.
         virtual glm::vec3 offset(const OnMesh& d, const Point& p) const = 0;
+        // Its dab for the card's shaders (render/RuleShader.h). False: they have no part for it, the processor moves the picture. `out` comes as packedRule() has made it: the
+        // kernel's five numbers, then the rule's own: [5] a direction, which a mirror image turns over, and a number; [6] four numbers; [7] the part (kPart..), how far to a side it
+        // is asked for its slope, farBehind, free. Patterns go into `pack`, no more than `most` values in all.
+        virtual bool card([[maybe_unused]] const OnMesh& d, [[maybe_unused]] std::array<glm::vec4, 8>& out, [[maybe_unused]] StampPack& pack, [[maybe_unused]] size_t most) const { return false; }
+        static constexpr float kPartStamp = 0.0f, kPartInflate = 1.0f, kPartLayer = 2.0f, kPartClayBlock = 3.0f;
         bool edges = false; // onPlane() wants Sample::edges
         // Before a dab is laid: its plane is known now. `points`: a sample of the mesh's, where they are and their normals as the dabs before left them. Writes d.own (0 on a picture without ground()). The mesh itself may be changing meanwhile: there is nothing else to read.
         struct Sample {
@@ -334,6 +341,7 @@ public:
     // dab went from, not on top of it.
     static constexpr float kImage = 8.0f, kNextStroke = 16.0f; // on the power there: 1, 2 or 4
     static bool packed(const OnMesh& dab, std::array<glm::vec4, 5>& out, const SymCopy* copy = nullptr);
+    static bool packedRule(const OnMesh& dab, std::array<glm::vec4, 8>& out, StampPack& pack, size_t most, const SymCopy* copy = nullptr); // the same for a dab with a rule (Rule::card)
     static Waiting waiting(std::span<const ScreenSculpt* const> strokes);
     static void waitedMove(const Waiting& w, glm::vec3& at, glm::vec3& normal); // the shader's rule on the CPU
     void clear();
