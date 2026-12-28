@@ -302,6 +302,20 @@ TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
     compare({.kind = Kind::Round, .folds = 0.05f, .brush = BrushType::Clay}); // (beside Clay with an alpha: what is Clay's own)
 }
 
+// Clay at a rim, raised and carved, once and ten times over: as today's brush there. Under the Stencil only shown: that stays with the mesh (ScreenAlpha::takes).
+TEST(screen_sculpt_clay_at_a_rim_is_the_brush_on_the_mesh) {
+    for (const Kind kind : {Kind::Round, Kind::Stencil})
+        for (const bool carved : {false, true}) {
+            std::vector<Case> cases;
+            for (const float strength : {0.25f, 0.5f, 1.0f}) cases.push_back({.kind = kind, .folds = kRim, .strength = strength, .brush = BrushType::Clay, .invert = carved});
+            cases.push_back({.kind = kind, .folds = kRim, .strokes = 10, .brush = BrushType::Clay, .invert = carved});
+            for (const Case& c : cases) {
+                if (kind == Kind::Round) sameAsToday(c);
+                else compare(c);
+            }
+        }
+}
+
 // A held point stays where it is, to the last bit, one that is hidden too, and a half held one goes about half the way: whatever shapes the dab.
 TEST(screen_sculpt_a_stamp_keeps_held_points) {
     const Mesh mesh = makePlane(200, 2.0f);
