@@ -4824,6 +4824,8 @@ void Renderer::prepareOcclusion(const RenderSettings& settings, bool pbr, const 
             break;
         }
     o.shadowDarkness = shadowDarknessFor(o.shadowDarkness, settings.shadowStrength);
+    // (how far a shadow reaches on screen, at the model's nearest point: what relight() works out anew round a moved one)
+    o.reach = std::max(o.shadows ? o.shadowLength : 0.0f, o.aoRadius) * frameProj_[1][1] * frameViewport_.w * 0.5f / (frameProj_[3][3] > 0.5f ? 1.0f : std::max(-box.max.z, 1e-4f));
     frameOcclusionWanted_ = true;
 }
 
@@ -4849,6 +4851,7 @@ bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int&
     if (takes) takes->clear();
     if (facts && !takes && takeAhead(camera, scene, depth)) {
         w = pictureRect_.z, h = pictureRect_.w, view = pictureView_ = frameView_, proj = pictureProj_ = frameProj_;
+        pictureOcclusion_ = aheadOcclusion_; // (as that picture was taken)
         return pictureHeld_ = wasAhead_ = true;
     }
     ahead_ = Ahead::None;
@@ -4858,7 +4861,7 @@ bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int&
         return false;
     const glm::ivec4 rect = pictureRect_;
     cardNote("before the picture");
-    if (pictureShadowsAnew()) occlusion_.unkept(viewResolveFbo_, viewW_, viewH_); // (held without the pass: it runs on the points as they move)
+    pictureUnpass();
     if (!picture_.hold(viewFbo_, viewResolveFbo_, viewW_, viewH_, rect, depth, facts ? std::function<bool()>([this] { return drawFacts(); }) : nullptr, activeMasked() ? takes : nullptr)) return false;
     cardNote("with the picture");
     if (drawList_.size() > 1 && !(picture_.hasFacts() ? drawBehind(camera) : activeDepth(depth))) { // (the card knows what is behind the active Part, the processor only what is in front)
@@ -4929,6 +4932,8 @@ void Renderer::addPictureDabs(const ScreenSculpt::News& news) {
     n.dabs = dabs, n.showing = showing, n.twice = news.twice, n.aside = news.aside;
     const auto box = [](const ScreenSculpt::Rect& r) { return PictureSurface::Box{r.x0, r.y0, r.x1, r.y1}; };
     for (int k = 0; k < 2; ++k) n.boxes[k] = box(news.points[k]), n.over[k] = box(news.over[k]);
+    pictureDirty_ |= !dabs.empty() || !showing.empty() || pictureShowing_;
+    pictureShowing_ = !showing.empty();
     picture_.surface().dabs(n);
 }
 
@@ -5033,6 +5038,14 @@ bool Renderer::activeDepth(std::vector<float>& depth) {
     return picture_.holdAlone(viewFbo_, depth);
 }
 
+void Renderer::pictureUnpass() {
+    if (!pictureShadowsAnew()) return;
+    const bool split = pictureViewport_.multi && pictureViewport_.w > 0;
+    if (!split && !occlusion_.keep(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {}; // (held as it is)
+    else if (!occlusion_.unkept(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {};
+    pictureDirty_ = true, pictureShowing_ = false;
+}
+
 GLuint Renderer::pictureShadowed() {
     if (!pictureShadowsAnew()) return 0;
     const PictureSurface& s = picture_.surface();
@@ -5042,6 +5055,8 @@ GLuint Renderer::pictureShadowed() {
         const PictureSurface::Box& b = s.drawnBoxes()[k];
         if (!b.empty()) m.boxes[k] = glm::ivec4(b.x0, b.y0, b.x1, b.y1) + glm::ivec4(pictureRect_.x, pictureRect_.y, pictureRect_.x, pictureRect_.y);
     }
+    m.changed = pictureDirty_ || !(pictureLook_ == pictureShadowedLook_);
+    pictureDirty_ = false, pictureShadowedLook_ = pictureLook_;
     return occlusion_.relight(pictureOcclusion_, m, pictureProj_, glm::vec4(pictureRect_));
 }
 
@@ -5108,7 +5123,9 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
         pictureLook_ = pictureLook(settings);
         pictureSettings_ = settings, pictureViewport_ = as;
         pictureRect_ = glm::ivec4(frameViewport_);
-        pictureOcclusion_ = pictureShadowsAnew_ && occlusionDrawn_ && occlusion_.keep(w, h) ? frameOcclusion_ : OcclusionParams{};
+        // (The view and its depths are copied when a picture is taken, not in every frame. A split view draws its other pane after this one: there
+        // the copy is made now, while the view rests.)
+        pictureOcclusion_ = pictureShadowsAnew_ && occlusionDrawn_ && (!pane || (!cameraMoved_ && occlusion_.keep(viewResolveFbo_, w, h))) ? frameOcclusion_ : OcclusionParams{};
         viewSpoiled_ = false;
     };
     if (scale < 0.999f && !directView_ && !scaleFailed_ && pane) {

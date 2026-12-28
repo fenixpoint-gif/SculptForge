@@ -225,11 +225,24 @@ uniform int uUse, uHasBehind;
 uniform vec4 uBack;  // the projection's way back from a depth to view z: the inverse's third and fourth rows, at the middle of the view
 uniform float uAway; // view units a point must have gone in depth to count: half a pixel's width at the model
 float zOf(float d) { float n = d * 2.0 - 1.0; return (uBack.x * n + uBack.y) / (uBack.z * n + uBack.w); }
+// The view as taken has the drawn depth in one of the 3 x 3 pixels: an edge's pixel, near by one sample and far by another. Not a move.
+bool there(ivec2 p) {
+    float z = zOf(texelFetch(uDrawnDepth, p, 0).r);
+    float low = 1e30, high = -1e30, nearest = 1e30;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            float t = zOf(texelFetch(uTaken, clamp(p + ivec2(x, y), ivec2(0), textureSize(uTaken, 0) - 1), 0).r);
+            low = min(low, t);
+            high = max(high, t);
+            nearest = min(nearest, abs(t - z));
+        }
+    return high - low > 8.0 * uAway && nearest <= uAway; // (an edge: a slope's own neighbours have a small move's depth too)
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     float d = texelFetch(uTaken, p, 0).r;
     // Only where the picture's own depth says the point has gone elsewhere: at an edge its depth (the pixel's middle) is not the view's (a sample's).
-    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7 && abs(zOf(texelFetch(uDrawnDepth, p, 0).r) - zOf(texelFetch(uHeld, p, 0).r)) > uAway) {
+    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7 && abs(zOf(texelFetch(uDrawnDepth, p, 0).r) - zOf(texelFetch(uHeld, p, 0).r)) > uAway && !there(p)) {
         d = texelFetch(uDrawnDepth, p, 0).r;
         if (uHasBehind == 1) d = min(d, texelFetch(uBehind, p, 0).r);
     }
@@ -364,7 +377,7 @@ bool OcclusionPass::ensure(int width, int height) {
 }
 
 void OcclusionPass::run(const OcclusionParams& p, GLuint depth, GLuint facing, GLuint taken, GLuint target, int width, int height,
-                        const glm::mat4& proj, const glm::vec4& viewport) {
+                        const glm::mat4& proj, const glm::vec4& viewport, const glm::ivec4* within) {
     const int hw = (width + 1) / 2, hh = (height + 1) / 2;
     const glm::mat4 invProj = glm::inverse(proj);
     const bool ortho = proj[3][3] > 0.5f;
@@ -394,6 +407,11 @@ void OcclusionPass::run(const OcclusionParams& p, GLuint depth, GLuint facing, G
     // 1. Occlusion and shadow at half resolution.
     gl::BindFramebuffer(GL_FRAMEBUFFER, halfFbo_[0]);
     gl::Viewport(0, 0, hw, hh);
+    if (within) { // (with a margin the blur can read)
+        const glm::ivec4 t = *within + glm::ivec4(-64, -64, 64, 64);
+        gl::Enable(GL_SCISSOR_TEST);
+        gl::Scissor(std::max(t.x, 0) / 2, std::max(t.y, 0) / 2, (t.z - std::max(t.x, 0)) / 2 + 2, (t.w - std::max(t.y, 0)) / 2 + 2);
+    }
     {
         auto at = common(occProg_);
         gl::UniformMatrix4fv(at("uProj"), 1, GL_FALSE, glm::value_ptr(proj));
@@ -432,7 +450,8 @@ void OcclusionPass::run(const OcclusionParams& p, GLuint depth, GLuint facing, G
     gl::BindFramebuffer(GL_FRAMEBUFFER, target);
     gl::Viewport(0, 0, width, height);
     gl::Enable(GL_SCISSOR_TEST);
-    gl::Scissor(int(viewport.x), int(viewport.y), int(viewport.z), int(viewport.w));
+    if (within) gl::Scissor(within->x, within->y, within->z - within->x, within->w - within->y);
+    else gl::Scissor(int(viewport.x), int(viewport.y), int(viewport.z), int(viewport.w));
     gl::Enable(GL_BLEND);
     gl::BlendFunc(kZero, kSrcColor);
     {
@@ -463,8 +482,9 @@ void OcclusionPass::run(const OcclusionParams& p, GLuint depth, GLuint facing, G
     gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-bool OcclusionPass::keep(int width, int height) {
-    if (failed_ || !depthFbo_ || width != w_ || height != h_) return false;
+bool OcclusionPass::keep(GLuint resolveFbo, int width, int height) {
+    if (failed_ || !depthFbo_ || width != w_ || height != h_ || appliedTo_ != resolveFbo) return false;
+    whole_ = true;
     if (!keptFbo_[0] || width != keptW_ || height != keptH_) {
         if (keptFbo_[0]) gl::DeleteFramebuffers(3, keptFbo_), gl::DeleteTextures(2, kept_), gl::DeleteTextures(1, &keptDepth_), gl::DeleteTextures(1, &movedDepth_);
         gl::GenFramebuffers(3, keptFbo_);
@@ -511,6 +531,20 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
     const int width = keptW_, height = keptH_;
     if ((!p.ao && !p.shadows) || !keptFbo_[0] || !ensure(width, height)) return 0;
     if (!mergeProg_) return 0;
+    if (!whole_ && !m.changed) return keptFbo_[1];
+    // What to work out anew: round the boxes, this time's and the last's, as far as a shadow reaches; the first time all of the view.
+    const glm::ivec4 view(int(viewport.x), int(viewport.y), int(viewport.x + viewport.z), int(viewport.y + viewport.w));
+    glm::ivec4 within = view;
+    if (!whole_) {
+        glm::ivec4 round(view.z, view.w, view.x, view.y);
+        for (const glm::ivec4& b : {m.boxes[0], m.boxes[1], last_[0], last_[1]})
+            if (b.x < b.z && b.y < b.w) round = {std::min(round.x, b.x), std::min(round.y, b.y), std::max(round.z, b.z), std::max(round.w, b.w)};
+        const int by = int(std::ceil(p.reach)) + 8;
+        within = {std::max(round.x - by, view.x), std::max(round.y - by, view.y), std::min(round.z + by, view.z), std::min(round.w + by, view.w)};
+    }
+    last_[0] = m.boxes[0], last_[1] = m.boxes[1];
+    if (within.x >= within.z || within.y >= within.w) return keptFbo_[1];
+    const auto scissorWithin = [&] { gl::Enable(GL_SCISSOR_TEST), gl::Scissor(within.x, within.y, within.z - within.x, within.w - within.y); };
     // The depths as they are now.
     gl::Disable(GL_BLEND);
     gl::BindVertexArray(vao_);
@@ -534,6 +568,7 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
     gl::Uniform1f(gl::GetUniformLocation(mergeProg_, "uAway"), 0.5f * 2.0f * (proj[3][3] > 0.5f ? 1.0f : 0.5f * p.depthRange) / (proj[1][1] * viewport.w));
     const GLint use = gl::GetUniformLocation(mergeProg_, "uUse");
     gl::Uniform1i(use, 0);
+    if (!whole_) scissorWithin();
     gl::DrawArrays(GL_TRIANGLES, 0, 3);
     gl::Uniform1i(use, 1);
     gl::Enable(GL_SCISSOR_TEST);
@@ -545,8 +580,11 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
     // The pass, on a copy of what is shown.
     gl::BindFramebuffer(GL_READ_FRAMEBUFFER, m.view);
     gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, keptFbo_[1]);
+    if (whole_) gl::Disable(GL_SCISSOR_TEST); // (all of it: round a view smaller than the target too)
+    else scissorWithin();
     gl::BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    run(p, movedDepth_, kept_[0], keptDepth_, keptFbo_[1], width, height, proj, viewport);
+    run(p, movedDepth_, kept_[0], keptDepth_, keptFbo_[1], width, height, proj, viewport, whole_ ? nullptr : &within);
+    whole_ = false;
     return keptFbo_[1];
 }
 
@@ -570,6 +608,7 @@ bool OcclusionPass::apply(const OcclusionParams& p, GLuint drawFbo, GLuint resol
         return false;
     }
     run(p, depth_, color_, 0, resolveFbo, width, height, proj, viewport);
+    appliedTo_ = resolveFbo;
     return true;
 }
 

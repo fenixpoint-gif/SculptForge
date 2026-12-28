@@ -250,6 +250,8 @@ void App::hardwareProfileDrawStart() {
     if (hwProfile_) hwProfile_->drawStartMs = nowMs();
 }
 
+double App::hardwareProfileWorkMs() const { return hwProfile_ ? std::max(hwProfile_->lastCpuMs, hwProfile_->lastGpuMs) : 0.0; }
+
 void App::hardwareProfileFrameEnd() {
     if (!hwProfile_) return;
     HwProfileUi& hw = *hwProfile_;

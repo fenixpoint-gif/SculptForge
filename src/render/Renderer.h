@@ -1040,6 +1040,10 @@ private:
     bool frameOcclusionWanted_ = false;
     OcclusionParams pictureOcclusion_; // the pass for a picture taken from the last whole view (both off: none, or held darkened as it was)
     bool pictureShadowsAnew_ = true;
+    OcclusionParams aheadOcclusion_; // ... of the picture taken ahead
+    bool pictureDirty_ = true, pictureShowing_ = false; // dabs since the pass last ran on the held picture; a begun one shows
+    PictureSurface::Look pictureShadowedLook_;
+    void pictureUnpass();            // the view about to be taken as a picture: its colour without the pass
     GLuint pictureShadowed();          // the held picture with the pass run on it as the points are now, or 0: show it as it is
     bool occlusionDrawn_ = false;
     // The pass over the frame draw() just drew into `drawFbo` (resolved into `resolveFbo`), when it is wanted.

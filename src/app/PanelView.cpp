@@ -442,13 +442,16 @@ void App::applyViewEffects() {
     if (viewEffectsDropped_) v.ambientOcclusion = v.shadows = false;
     // A held picture runs the pass on every frame (Renderer::pictureShadowed). Where that is too dear (the rule above) the next pictures
     // hold the shadows as they were at the press; the standing one is left alone.
+    // (by the frame's own work, the processor's or the card's: a pen held still draws no frames, and the wait for one is no cost)
+    const double nowS = double(SDL_GetTicksNS()) * 1e-9;
+    const uint32_t model = doc_.meshKey(doc_.activePart);
+    const int sizes = int(ImGui::GetIO().DisplaySize.x) * 31 + int(ImGui::GetIO().DisplaySize.y);
+    if (pictureShadowsSlow_ && (model != pictureShadowsSlowModel_ || sizes != pictureShadowsSlowSize_ || nowS - pictureShadowsSlowAt_ > 60.0)) pictureShadowsSlow_ = false; // try again
     if (picture_ && renderer_.pictureStands() && renderer_.pictureShadowsAnew()) { // the pen is down
-        const double now2 = double(SDL_GetTicksNS()) * 1e-9, ms = (now2 - pictureShadowsAt_) * 1000.0; // (the real clock: a take steps ImGui's by the video's frame)
-        pictureShadowsAt_ = now2;
         if (pictureShadowsOf_ != picture_->number) pictureShadowsOf_ = picture_->number, pictureShadowsFrames_ = pictureShadowsOver_ = 0; // (not the press's own frames)
-        else if (++pictureShadowsFrames_ > 4 && ms > 1250.0 / double(std::clamp(tier.targetHz, 30, 60))) ++pictureShadowsOver_;
+        else if (++pictureShadowsFrames_ > 4 && hardwareProfileWorkMs() > 1250.0 / double(std::clamp(tier.targetHz, 30, 60))) ++pictureShadowsOver_;
         if (!pictureShadowsSlow_ && pictureShadowsFrames_ >= 24 && 2 * pictureShadowsOver_ > pictureShadowsFrames_ - 4) { // (more than half: not a frame or two of the stroke's own)
-            pictureShadowsSlow_ = true;
+            pictureShadowsSlow_ = true, pictureShadowsSlowModel_ = model, pictureShadowsSlowSize_ = sizes, pictureShadowsSlowAt_ = nowS;
             SDL_Log("picture stroke: view shadows worked out anew cost too much here (%d of %d frames over budget): held as at the press from the next stroke on",
                     pictureShadowsOver_, pictureShadowsFrames_ - 4);
         }

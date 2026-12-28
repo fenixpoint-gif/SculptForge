@@ -151,7 +151,8 @@ bool Renderer::stepAhead(const Camera& camera, uint64_t scene, double now, std::
         if (!steady_) seen_ = std::make_shared<const FrameShown>(shown), seenAt_ = now;
         if (now - seenAt_ < 0.15 || viewSpoiled_) return false;
         aheadOf_ = seen_;
-        if (pictureShadowsAnew()) occlusion_.unkept(viewResolveFbo_, viewW_, viewH_); // (on the window already: the view target may change)
+        pictureUnpass(); // (on the window already: the view target may change)
+        aheadOcclusion_ = pictureOcclusion_;
         const bool taken = viewFbo_ && pictureFrom_ == glm::ivec3(viewW_, viewH_, viewSamples_) && pictureLook_.material.drawable() &&
                            lap(0, [&] { return picture_.take(viewFbo_, viewResolveFbo_, viewW_, viewH_, pictureRect_, [this] { return drawFacts(); }); }) && picture_.hasFacts();
         ahead_ = taken ? Ahead::Taken : Ahead::No;

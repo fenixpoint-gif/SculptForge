@@ -2235,7 +2235,9 @@ private:
     // floor bench machine), where their SH aren't uploaded either. UI tests (render_cell splats=1) force it on.
     bool splatViewColorForced_ = false;
     int viewEffectsBusyFrames_ = 0;
-    double pictureShadowsAt_ = 0.0; // while the pen is down on a held picture: its frames
+    double pictureShadowsSlowAt_ = 0.0; // view shadows on a held picture found too slow: when, on which model and window
+    uint32_t pictureShadowsSlowModel_ = 0;
+    int pictureShadowsSlowSize_ = 0;
     bool pictureShadowsSlow_ = false;
     int pictureShadowsFrames_ = 0, pictureShadowsOver_ = 0;
     uint64_t pictureShadowsOf_ = 0;
@@ -2276,7 +2278,8 @@ private:
     void shutdownHardwareProfile();
     void hardwareProfileFrameBegin();
     void hardwareProfileDrawStart(); // the 3D view's draw begins (the CPU's time before it isn't the triangles')
-    void hardwareProfileFrameEnd(); // before the swap: feeds the governor, runs a calibration step
+    void hardwareProfileFrameEnd();
+    double hardwareProfileWorkMs() const; // the last frame's own work: the processor's or the card's, the longer // before the swap: feeds the governor, runs a calibration step
     void drawHardwareProfileOverlay(); // calibration progress over the first frames (Esc skips)
     bool hardwareCalibrating() const;  // a calibration is running (proof mode waits for it)
     void drawPerformanceProfileSection();
