@@ -32,7 +32,14 @@ struct ClayBlock final : ScreenSculpt::Rule {
             w *= 1.0f - f + f * brushFalloff(glm::length(o), k.r * 1.3f, f);
         }
         const glm::vec3 plane = k.areaCenter + n * (k.sign * k.r * 0.08f * k.s);
-        const float h = glm::dot(x - plane, n);
+        // On a thin sheet a far wall's height is taken from that much further forward, as Clay's is: or the pull would bring both walls onto one.
+        glm::vec3 at = x;
+        if (d.farBehind > 0.0f) {
+            const float facing = glm::dot(p.normal, n);
+            const float t = k.sign < 0.0f ? std::clamp((0.3f - facing) / 0.3f, 0.0f, 1.0f) : facing < 0.0f ? 1.0f : 0.0f;
+            at += n * (d.farBehind * t * t * (3.0f - 2.0f * t));
+        }
+        const float h = glm::dot(at - plane, n);
         if (!(k.sign * h < 0.0f)) return glm::vec3(0.0f);
         // The share of the pull, as PlaneKernel's Clay has it: the plane rises with the surface from dab to dab, so what builds goes with the number
         // of dabs times their pull. (What is left of the gap multiplying, 1 - (1 - pull)^share, built 3.4 times too high at a strong pull.)
