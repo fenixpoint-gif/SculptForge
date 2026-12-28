@@ -31,7 +31,8 @@ struct Shaped final : ScreenSculpt::Rule {
     glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
         const PlaneKernel& k = d.kernel;
         glm::vec3 o = p.x - k.center;
-        if (const float t = k.byStart(p.from); t > 0.0f) o += (p.from - p.x) * t;
+        if (!shape.shaped() && !shape.stencil) // (as startWanted there: with an alpha or the Stencil a dab weighs by where the point is)
+            if (const float t = k.byStart(p.from); t > 0.0f) o += (p.from - p.x) * t;
         const glm::vec4 lying = d.own.w > 0.0f ? d.own : shape.lie(k.areaNormal, kPi * pixels * pixels); // (on the picture its points are the pixels)
         float f;
         if (shape.shaped()) f = shape.stamp(lying, k.areaNormal, o, k.r, k.focal);

@@ -158,6 +158,21 @@ def ccache_extra(out, hits, misses, kib, cleanups, cap):
     return fields
 
 
+def without_passed(text):
+    """Test output without its passed cases' two lines. Dropping only "[ OK ]" left their "[ RUN]" behind, so every passed case
+    read as started and never ended, and one got blamed (run 52124808131)."""
+    lines, drop, started = text.splitlines(), set(), {}
+    for i, line in enumerate(lines):
+        if line.startswith("[ RUN] "):
+            started[line[7:]] = i
+        elif "[ OK ]" in line:
+            drop.add(i)
+            name = re.sub(r" \(\d+ ms\)$", "", line.split("[ OK ]", 1)[1].strip())
+            if name in started:
+                drop.add(started.pop(name))
+    return "".join(line + "\n" for i, line in enumerate(lines) if i not in drop)
+
+
 def read_json(path):
     try:
         return json.load(open(path))
@@ -172,6 +187,18 @@ def read_text(path):
         return ""
 
 
+def no_verdict(out, why):
+    """No tested result: RED on the run's page (summary + annotation) and a failed job. No result.json on purpose: t0-ci.sh
+    reads that as "no result" and reruns a runner's own failure once, instead of recording a red against the commit."""
+    sha = os.environ.get("GITHUB_SHA", "")[:8]
+    print(f"verdict.py: {why}: no verdict")
+    os.makedirs(out, exist_ok=True)
+    open(f"{out}/summary.md", "w").write(f"## T0 RED `{sha}` (no verdict)\n\n- {why}: nothing here is a tested result\n")
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::error title=T0 RED {sha}::{why}: no verdict")
+    return 1
+
+
 def merge(out, plan_dir, shard_dirs):
     plan = read_json(f"{plan_dir}/plan.json")
     if plan is None and read_json(f"{os.path.dirname(plan_dir.rstrip('/'))}/plan.json") is not None:
@@ -180,15 +207,13 @@ def merge(out, plan_dir, shard_dirs):
         plan_dir = os.path.dirname(plan_dir.rstrip("/"))
         plan = read_json(f"{plan_dir}/plan.json")
     if plan is None:
-        print("verdict.py: the build job left no plan.json: no verdict")
-        return 0
+        return no_verdict(out, "the build job left no plan.json")
     os.makedirs(out, exist_ok=True)
     elapsed = max(0, int(time.time() - plan.get("started", time.time())))
     if plan.get("early"):  # marks, gallery, configure, build or iwyu ended the run: the build job's own verdict
         r = read_json(f"{plan_dir}/result.json")
         if r is None:
-            print("verdict.py: the plan says the run ended early but has no result.json: no verdict")
-            return 0
+            return no_verdict(out, "the plan says the run ended early but has no result.json")
         for name in os.listdir(plan_dir):
             if name not in ("plan.json",) and os.path.isfile(f"{plan_dir}/{name}"):  # (result.json, summary.md, output.txt, failed.txt)
                 shutil.copy(f"{plan_dir}/{name}", f"{out}/{name}")
@@ -210,9 +235,8 @@ def merge(out, plan_dir, shard_dirs):
     n = plan.get("n", 0)
     missing = [k for k in range(n) if k not in shards]
     if missing or (plan.get("iwyu") and iw is None) or (plan.get("store") and st is None):
-        print(f"verdict.py: no result from test job(s) {missing}{' or the iwyu job' if plan.get('iwyu') and iw is None else ''}"
-              f"{' or the store job' if plan.get('store') and st is None else ''}: no verdict")
-        return 0
+        return no_verdict(out, f"no result from test job(s) {missing}{' or the iwyu job' if plan.get('iwyu') and iw is None else ''}"
+                               f"{' or the store job' if plan.get('store') and st is None else ''}")
     failed, notes, out_txt, failed_txt, times, rows, ran = [], [], [], [], [], [], 0
     shots, fails, flaky = [], [], []
     ui = f"{out}/ui-fails"
@@ -231,6 +255,8 @@ def merge(out, plan_dir, shard_dirs):
                     acc.append(f"== shard {k}\n{t}")
             if not s.get("failed"):
                 failed.append(f"shard{k}_no_result")
+        elif not s.get("ran"):  # (a planned test job that ran nothing tested nothing, whatever it says)
+            failed.append(f"shard{k}_ran_no_tests")
         times.append(read_text(f"{d}/times.tsv"))
         if os.path.isdir(f"{d}/ui-fails"):
             os.makedirs(ui, exist_ok=True)
@@ -271,7 +297,7 @@ def merge(out, plan_dir, shard_dirs):
         t = read_text(f"{out}/summary.md")
         head, sep, tail = t.partition("\n\n| test job")
         open(f"{out}/summary.md", "w").write(head.rstrip("\n") + "\n" + "\n".join(plan["lines"]) + "\n" + (("\n| test job" + tail) if sep else ""))
-    return 0
+    return 1 if n and not ran else 0  # (no test ran at all: the job itself fails too)
 
 
 def self_test():
@@ -322,8 +348,21 @@ def self_test():
         r = json.load(open(f"{o}/result.json"))
         assert r["result"] == "red" and r["stage"] == "iwyu" and r["failed"] == ["iwyu_lite"], r
         shutil.rmtree(o)
-        merge(o, pl, [f"{d}/s0", f"{d}/s1"])  # the iwyu job left nothing: no verdict
+        assert merge(o, pl, [f"{d}/s0", f"{d}/s1"]) == 1  # the iwyu job left nothing: no verdict
+        assert not os.path.exists(f"{o}/result.json") and read_text(f"{o}/summary.md").startswith("## T0 RED `aaaaaaaa`")
+        assert merge(o, f"{d}/gone/t0-plan", []) == 1 and "no plan.json" in read_text(f"{o}/summary.md")  # no plan: RED
         assert not os.path.exists(f"{o}/result.json")
+        json.dump({"n": 2, "regex": "x", "started": time.time()}, open(f"{pl}/plan.json", "w"))
+        for k in (0, 1):  # every job says green and none ran a test
+            os.makedirs(f"{d}/z{k}")
+            json.dump({"shard": k, "result": "green", "failed": [], "ran": 0, "tests": 3, "test_s": 1}, open(f"{d}/z{k}/shard.json", "w"))
+        assert merge(o, pl, [f"{d}/z0", f"{d}/z1"]) == 1
+        r = json.load(open(f"{o}/result.json"))
+        assert r["result"] == "red" and r["failed"] == ["shard0_ran_no_tests", "shard1_ran_no_tests"], r
+        shutil.rmtree(o)
+        # a rerun of failed jobs uploads the same names again: every upload replaces (run 52097779800 read attempt 1's plan)
+        yml = read_text(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.github/workflows/t0.yml"))
+        assert yml.count("actions/upload-artifact@") == yml.count("overwrite: true") > 0, "t0.yml: an upload without overwrite: true"
         json.dump({"n": 2, "regex": "x", "started": time.time()}, open(f"{pl}/plan.json", "w"))
         merge(o, pl, [f"{d}/s0"])  # a test job left nothing: no verdict
         assert not os.path.exists(f"{o}/result.json")
@@ -388,6 +427,8 @@ def self_test():
         merge(f"{d}/o3", nd, [])
         assert json.load(open(f"{d}/o3/result.json"))["notes_only"] is True
         self_test_report(f"{d}/rep")
+        got = without_passed("[ RUN] a\nsaid by a\n[ OK ] a (1 ms)\n[ RUN] b\n[FAIL] b (2 ms)\n[ RUN] c\n[ OK ] c (0 ms)\n[ RUN] d\n")
+        assert got == "said by a\n[ RUN] b\n[FAIL] b (2 ms)\n[ RUN] d\n", got  # (red and unfinished cases keep their names)
     print("verdict.py self-test ok")
     return 0
 
@@ -432,6 +473,9 @@ def self_test_report(d):
 
 
 def main(argv):
+    if argv == ["unpassed"]:  # (a filter: stdin -> stdout, tools/ci/t0.sh)
+        sys.stdout.write(without_passed(sys.stdin.buffer.read().decode("utf-8", "replace")))
+        return 0
     if argv[:1] == ["--self-test"]:
         return self_test()
     if argv[:1] == ["finish"] and len(argv) >= 11:

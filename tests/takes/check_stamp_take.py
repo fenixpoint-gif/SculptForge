@@ -25,6 +25,9 @@ CASES = [
     ("carved", ["run brush_set_alpha name=scales"], ["hold alt", LINE + "k", "hold none"], []),
     # another alpha is picked while the first stroke may still be on its way to the mesh: each keeps its own
     ("two", ["run brush_set_alpha name=scales"], ["drag_frames 0.32 0.40 0.45 0.40 8 g", "run brush_set_alpha name=square", "drag_frames 0.34 0.62 0.47 0.62 8 h"], []),
+    # plain strokes and stamped ones by turns: the card moves the picture under the one, the processor under the other, never both on one picture
+    ("mixed", ["run brush_set_alpha name=round"], ["drag_frames 0.34 0.38 0.47 0.40 8 m", "run brush_set_alpha name=scales", "drag_frames 0.34 0.44 0.47 0.46 8 n",
+                                                   "run brush_set_alpha name=round", "drag_frames 0.34 0.50 0.47 0.52 8 o"], []),
 ]
 STROKES = sum(1 for c in CASES for s in c[2] if s.startswith("drag_frames"))
 
@@ -59,6 +62,9 @@ def play(which, picture, over=False):
     laid = sum(1 for line in log.splitlines() if "picture stroke:" in line and " dabs (" in line)
     if laid != (STROKES if picture else 0) or (picture and ("not this one" in log or "the mesh takes this stroke" in log)):
         fails.append(f"{which}: {laid} of {STROKES} strokes were laid from the picture; see the log in {out}")
+
+    if picture and "moved by the processor" not in log:  # (the card has no formula for a stamp: the stroke wouldn't show under the pen)
+        fails.append(f"{which}: no stroke's picture was moved by the processor; see the log in {out}")
 
     def read(name):
         path = os.path.join(out, name + ".ply")

@@ -403,7 +403,9 @@ TEST(screen_sculpt_a_stamped_stroke_begun_on_another_is_done_again_as_it_was) {
     waited.ground(was, 4, &press);
     draw(waited, 1);
     CHECK(two.crosses());
-    CHECK(two.again(anew, was, 4, press, castNow));
+    ScreenSculpt::Press as;
+    as.each = 4, as.brush = press;
+    CHECK(two.again(anew, was, as, castNow) == ScreenSculpt::Again::Done);
     ScreenSculpt unturned; // (the ruler says no: the same dabs, none turned)
     CHECK(unturned.begin(v, ScreenSculpt::castDepth(v, all, castNow)));
     unturned.ground(was, 4, &press);
