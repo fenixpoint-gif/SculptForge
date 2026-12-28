@@ -443,7 +443,7 @@ void App::applyViewEffects() {
     // A held picture runs the pass on every frame (Renderer::pictureShadowed). Where that is too dear (the rule above) the next pictures
     // hold the shadows as they were at the press; the standing one is left alone.
     if (renderer_.pictureStands() && renderer_.pictureShadowsAnew()) {
-        const double now2 = ImGui::GetTime(), ms = (now2 - pictureShadowsAt_) * 1000.0;
+        const double now2 = double(SDL_GetTicksNS()) * 1e-9, ms = (now2 - pictureShadowsAt_) * 1000.0; // (the real clock: a take steps ImGui's by the video's frame)
         pictureShadowsAt_ = now2;
         if (ms < 500.0) pictureShadowsMs_ = 0.7 * pictureShadowsMs_ + 0.3 * ms; // (else: a new picture, long after the last)
         else pictureShadowsFrames_ = 0, pictureShadowsMs_ = 0.0;
