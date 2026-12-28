@@ -115,8 +115,13 @@ public:
     bool pick(const ScreenSculpt::Dab& d, bool, ScreenSculpt::Picked& out) override { return hit_(ray_, {d.x, d.y}, out); }
     void laid(const ScreenSculpt::OnMesh& dab) override { ray_.add(dab); }
     void mirrored(const SymCopy& copy) override { ray_.mirror(copy); }
-    void within(const glm::vec3& centre, float radius, std::vector<uint32_t>& points) const override { tree_.queryVertices(mesh_, centre, radius, points); }
-    float moved(const glm::vec3& centre, float radius) const override { return ray_.moved(centre, radius); }
+    void within(const glm::vec3& centre, float radius, const std::function<bool(uint32_t)>& keep, std::vector<uint32_t>& points) override {
+        if (ray_.ready()) return ray_.within(centre, radius, keep, points);
+        tree_.queryVertices(mesh_, centre, radius, points);
+        std::erase_if(points, [&](uint32_t v) { return !keep(v); });
+    }
+    float moved(const glm::vec3& centre, float radius, size_t since = 0) const override { return ray_.moved(centre, radius, since); }
+    size_t dabsLaid() const override { return ray_.dabsLaid(); }
     Stands point(uint32_t v) override {
         const MeshRay::At& at = ray_.at(v);
         return {at.x, at.normal, at.lean, at.weight, at.otherWeight, at.otherLean};

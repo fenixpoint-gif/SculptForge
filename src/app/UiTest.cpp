@@ -1145,6 +1145,7 @@ double Demo::query(const std::string& name, bool& known) const {
     }
     if (name == "picture_strokes") return app_.screenFirstOn() ? 1.0 : 0.0; // the new strokes are on
     if (name == "picture_strokes_before") return app_.pictureWhy_.empty() ? 0.0 : 1.0; // the last stroke on a heavy model went the way it did before
+    if (name == "picture_press_twins") return double(app_.pictureTwinPresses_); // presses of mirrored strokes that had the mirrored points' list
     if (name == "picture_strokes_laid") return double(app_.pictureLaid_); // painted on the picture and on the mesh now, since the start
     if (name == "clay_deep_picture") return double(app_.pictureKeptDeep_); // points of the last stroke laid that Clay found far below its plane and weighs by where: a stroke of the picture
     if (name == "clay_deep_mesh") return double(app_.doc_.sculptor.clayKeptDeep()); // the same, of the brush on the mesh
@@ -6418,6 +6419,7 @@ bool Demo::parseStep(int line, const std::vector<std::string>& w, std::string& e
         // before the variable is set. Thumbnail threads are joined within the step: they are busy in most scripts'
         // first frames, and waiting frames for them there changes what later steps see (ui_coarse_lod_groups).
         steps_.push_back([this, line, name = w[1], text = value](float t) {
+            if (name == "SF_MOVE_LAY_MS") app_.layGo(); // (else this would wait for a stroke that waits for this)
             // (the stroke solver is not in backgroundBusy; other shared-pool work runs only inside a caller we wait for)
             if (app_.backgroundBusy(false) || app_.solverBusy()) {
                 SDL_Delay(10); // real work runs in real time
