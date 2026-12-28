@@ -186,7 +186,7 @@ expect_value undo_steps == $steps
 run mask_clear
 wait_idle 30
 
-run hide_rect x0=-1 y0=-1 x1=1 y1=-0.2
+run hide_rect x0=-1 y0=-1 x1=1 y1=-0.2 inside=true
 wait_idle 30
 remember undo_steps steps
 click "KelvinGrab##brush.kelvingrab"
