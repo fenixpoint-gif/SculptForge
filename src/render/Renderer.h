@@ -415,6 +415,7 @@ public:
     // View shadows and AO worked out anew while a held picture's points move (false: held as at the press; from the next picture on).
     // Whether the next pictures may run the pass anew: whyNot null, else the reason. without: why a view would be drawn with no pass at all.
     void setPictureShadowsAnew(const char* whyNot, const char* without) { pictureShadowsAnew_ = !whyNot, pictureWhyNot_ = whyNot, pictureWithout_ = without; }
+    void notePicturePress(const char* picture) const; // one log line at every press: the shadows anew or held, and why
     bool pictureShadowsAnew() const { return pictureOcclusion_.ao || pictureOcclusion_.shadows; } // the standing picture's are
     bool pictureFailed() const { return picture_.failed(); } // this graphics driver can't: for good
     // The strokes Part `id` does not have yet: every view but the picture's own draws it with its points moved by them.
@@ -1043,7 +1044,6 @@ private:
     bool pictureShadowsAnew_ = true;
     const char *pictureWhyNot_ = nullptr, *pictureWithout_ = "off";
     const char *pictureHeldWhy_ = nullptr, *aheadHeldWhy_ = nullptr; // why the picture's (the one taken ahead's) pass is not run anew
-    void notePicturePress(bool ahead) const;                         // one log line at every press
     OcclusionParams aheadOcclusion_; // ... of the picture taken ahead
     bool pictureDirty_ = true, pictureShowing_ = false; // dabs since the pass last ran on the held picture; a begun one shows
     PictureSurface::Look pictureShadowedLook_;

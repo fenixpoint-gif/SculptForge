@@ -1066,6 +1066,7 @@ bool App::screenFirstPressNow(float x, float y, Uint8 button) {
     picture_->from = screenFirstPickFrom(picture_->pic); // (for when it is done again: the mesh is being moved now)
     picture_->press = before.press, picture_->press.brush = press; // (one model, one picture: all the rest is the same)
     if (!anew && pictureByCard_) picture_->pic.roam(), renderer_.pictureNextStroke();
+    if (!anew) renderer_.notePicturePress("the one standing"); // (a turned view's is told where it is taken)
     picture_->points = anew ? std::make_shared<PicturePoints>() : before.points;
     if (!anew && picture_->points && last.thinned()) {
         const Uint64 t1 = SDL_GetTicksNS();

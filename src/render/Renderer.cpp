@@ -4853,7 +4853,7 @@ bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int&
         w = pictureRect_.z, h = pictureRect_.w, view = pictureView_ = frameView_, proj = pictureProj_ = frameProj_;
         pictureOcclusion_ = aheadOcclusion_; // (as that picture was taken)
         pictureHeldWhy_ = aheadHeldWhy_;
-        notePicturePress(true);
+        notePicturePress("taken ahead");
         return pictureHeld_ = wasAhead_ = true;
     }
     ahead_ = Ahead::None;
@@ -4871,16 +4871,15 @@ bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int&
         return false;
     }
     w = rect.z, h = rect.w, view = pictureView_ = frameView_, proj = pictureProj_ = frameProj_;
-    notePicturePress(false);
+    notePicturePress("taken at the press");
     return pictureHeld_ = true;
 }
 
-void Renderer::notePicturePress(bool ahead) const {
+void Renderer::notePicturePress(const char* picture) const {
     if (pictureShadowsAnew())
-        SDL_Log("picture stroke: press, view shadows worked out anew (picture %s)", ahead ? "taken ahead" : "taken at the press");
+        SDL_Log("picture stroke: press, view shadows worked out anew (picture %s)", picture);
     else
-        SDL_Log("picture stroke: press, view shadows held as they were: %s (picture %s)", pictureHeldWhy_ ? pictureHeldWhy_ : "unknown",
-                ahead ? "taken ahead" : "taken at the press");
+        SDL_Log("picture stroke: press, view shadows held as they were: %s (picture %s)", pictureHeldWhy_ ? pictureHeldWhy_ : "unknown", picture);
 }
 
 bool Renderer::pictureByDabs(const glm::mat4& view, const glm::mat4& proj) {

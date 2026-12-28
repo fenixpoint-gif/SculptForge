@@ -425,7 +425,10 @@ void App::applyViewEffects() {
     v.shadowStrength = uiPrefs_.shadowStrength;
     v.occlusionInLitSphere = uiPrefs_.viewOcclusionLitSphere;
     // While the view moves or a stroke runs: off where they would cost the frame, back when it is still.
-    const bool busy = perf_.movingNow || doc_.sculptor.strokeActive() || strokeFinishing_;
+    // (A stroke on a held picture costs the view nothing while the pen is down, and the ones after it are pressed while it is still being laid: they
+    // keep the effects, only a moving view drops them.)
+    const bool onPicture = picture_ || !pictureStrokes_.empty() || !pictureOnMesh_.empty();
+    const bool busy = perf_.movingNow || (!onPicture && (doc_.sculptor.strokeActive() || strokeFinishing_));
     const double now = ImGui::GetTime();
     if (!busy) {
         viewEffectsDropped_ = false;
