@@ -528,7 +528,8 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
     }
     gl::Uniform1i(gl::GetUniformLocation(mergeProg_, "uHasBehind"), m.behind ? 1 : 0);
     const glm::mat4 back = glm::inverse(proj);
-    gl::Uniform4f(gl::GetUniformLocation(mergeProg_, "uBack"), back[2][2], back[3][2], back[2][3], back[3][3]);
+    const float rows[4] = {back[2][2], back[3][2], back[2][3], back[3][3]};
+    gl::Uniform4fv(gl::GetUniformLocation(mergeProg_, "uBack"), 1, rows);
     gl::Uniform1f(gl::GetUniformLocation(mergeProg_, "uAway"), 0.5f * 2.0f * (proj[3][3] > 0.5f ? 1.0f : 0.5f * p.depthRange) / (proj[1][1] * viewport.w));
     const GLint use = gl::GetUniformLocation(mergeProg_, "uUse");
     gl::Uniform1i(use, 0);
