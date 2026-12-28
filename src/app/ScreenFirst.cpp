@@ -95,6 +95,8 @@ static bool cardMoves() {
 }
 
 // The shown model is one for strokes on the picture, whatever stands in the way of the next one (symmetry, a brush): their programs are made at rest.
+bool App::screenFirstSoon() const { return screenFirstOn() && !softwareCard(); }
+
 bool App::screenFirstAhead() const {
     return screenFirstOn() && doc_.mesh.vertexCount() >= heavyFrom() && !doc_.mesh.micro && !softwareCard() && !renderer_.pictureFailed();
 }
@@ -844,6 +846,7 @@ bool App::screenFirstUndo() {
     const std::shared_ptr<PictureStroke> p = pictureStrokes_.back();
     int open = PictureStroke::Open;
     if (!p->turn.compare_exchange_strong(open, PictureStroke::Dropped)) return false; // (it moves the mesh: it gets there, and is undone as any step)
+    if (pictureAhead_) pictureAhead_->stop(p.get()); // (the thread below may be waiting for a batch of it)
     if (pictureStrokes_.size() == 1 && solver_) { // the thread may have it in hand: it looks up often, and is out in a moment
         solver_->wait();
         if (p->begun) solver_->done = solver_->finalize = false; // (nothing to hand over)
