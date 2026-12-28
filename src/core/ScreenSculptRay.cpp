@@ -45,7 +45,7 @@ struct Around {
 // No point goes farther by this dab.
 float most(const ScreenSculpt::OnMesh& d) {
     const PlaneKernel& k = d.kernel;
-    if (d.rule && !d.rule->partly) return d.reach();
+    if (d.rule && !d.rule->partly) return d.rule->goes >= 0.0f ? d.rule->goes * k.r : d.reach();
     const float s = k.s * d.share * (d.rule ? std::max(d.rule->reach, 1.0f) : 1.0f); // (a pinch from an alpha's corner goes by that much more)
     switch (k.type) {
     case BrushType::Standard: return s * k.r * 0.06f;
@@ -70,8 +70,11 @@ void carry(const ScreenSculpt::OnMesh& d, bool held, bool& kept, glm::vec3& lo, 
     glm::vec3 mid = 0.5f * (lo + hi), half = 0.5f * (hi - lo);
     const glm::vec3 farthest = glm::max(glm::abs(lo), glm::abs(hi));
     const float spare = 1e-6f * (std::max({farthest.x, farthest.y, farthest.z}) + reach); // (a point's way and the box's are summed in another order)
-    if (d.rule && !d.rule->partly) { // nothing is known of a rule but that it reaches no farther than it reaches
-        lo -= glm::vec3(reach + spare), hi += glm::vec3(reach + spare);
+    if (d.rule && !d.rule->partly) { // what the rule says of itself (Rule::goes), or nothing but that it moves no point farther than it reaches
+        const bool said = d.rule->goes >= 0.0f;
+        const float by = said ? d.rule->goes * k.r * 1.0001f : reach;
+        const glm::vec3 wide = (said && d.rule->upright ? glm::abs(k.areaNormal) * by : glm::vec3(by)) + spare;
+        lo -= wide, hi += wide;
         return;
     }
     const glm::vec3 n = k.areaNormal;

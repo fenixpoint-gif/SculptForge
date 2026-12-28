@@ -42,7 +42,7 @@ const ScreenSculpt::Rule* ScreenSculpt::ruleOf(BrushType brush) {
 bool ScreenSculpt::takes(BrushType brush) {
     switch (brush) {
     case BrushType::Standard: case BrushType::Clay: case BrushType::Flatten: case BrushType::Trim: case BrushType::Crease: case BrushType::Pinch: case BrushType::SharpCrease: return true;
-    default: return ruleOf(brush) != nullptr;
+    default: return ruleOf(brush) != nullptr && ruleOf(brush)->says();
     }
 }
 
