@@ -96,6 +96,7 @@ struct Case {
     std::shared_ptr<const ScreenSculpt::Rule> rule;
     float focal = 0.0f;
     bool invert = false, wrong = false; // (wrong on purpose: the card is given a dab a twentieth wider)
+    float behind = 0.0f;                // a thin sheet's far wall, of the radius (OnMesh::farBehind)
 };
 
 std::shared_ptr<const BrushAlpha> named(const char* name, int across = 1, int down = 1) {
@@ -142,7 +143,8 @@ std::vector<Case> cases() {
     for (int b = 0; b < int(BrushType::Count); ++b)
         if (const ScreenSculpt::Rule* r = ScreenSculpt::ruleOf(BrushType(b)))
             for (const float focal : {0.0f, -0.5f, 0.5f})
-                for (const bool invert : {false, true}) all.push_back({"its own", BrushType(b), std::shared_ptr<const ScreenSculpt::Rule>(r, [](const ScreenSculpt::Rule*) {}), focal, invert, false});
+                for (const bool invert : {false, true})
+                    for (const float behind : {0.0f, 0.3f}) all.push_back({"its own", BrushType(b), std::shared_ptr<const ScreenSculpt::Rule>(r, [](const ScreenSculpt::Rule*) {}), focal, invert, false, behind});
     return all;
 }
 
@@ -178,7 +180,7 @@ int run() {
         DabParams p;
         p.center = center, p.viewDir = glm::vec3(0.0f, 0.0f, -1.0f), p.radius = r, p.strength = 0.7f, p.focal = c.focal, p.invert = c.invert, p.strokeDelta = glm::vec3(0.3f, 0.1f, 0.0f);
         ScreenSculpt::OnMesh d;
-        d.kernel = PlaneKernel::forDab(c.brush, p, N, center + N * (0.02f * r)), d.share = 0.8f, d.rule = c.rule.get();
+        d.kernel = PlaneKernel::forDab(c.brush, p, N, center + N * (0.02f * r)), d.share = 0.8f, d.rule = c.rule.get(), d.farBehind = c.behind * r;
         std::vector<uint32_t> who(at.size());
         std::vector<glm::vec3> places(at.begin(), at.end()), leans(normal.begin(), normal.end());
         std::vector<float> edges(at.size(), 0.01f);
@@ -229,7 +231,7 @@ int run() {
         else check(apart < 0.05f, "it goes where the rule sends it, to .05 px");
         if (!c.wrong) check(half < 1.0f, "the surface turns as it does on the processor");
     }
-    for (const float part : {ScreenSculpt::Rule::kPartStamp}) check(asked.count(int(part)) == 1, "every part of the shader is asked for"); // (Inflate, Layer, Clay Block join with their brushes)
+    for (const float part : {ScreenSculpt::Rule::kPartStamp, ScreenSculpt::Rule::kPartLayer, ScreenSculpt::Rule::kPartClayBlock}) check(asked.count(int(part)) == 1, "every part of the shader is asked for"); // (Inflate joins with its brush)
     check(gl::GetError() == GL_NO_ERROR, "no GL error");
     std::printf("%d failed\n", bad);
     return bad ? 1 : 0;

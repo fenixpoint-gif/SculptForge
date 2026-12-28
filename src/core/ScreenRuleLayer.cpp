@@ -16,6 +16,12 @@ struct Layer final : ScreenSculpt::Rule {
         weighs = true;    // (a height: a masked point goes to a share of it, not there by shares of each step)
         goes = 0.16f;     // (from the height 0.08 r one way to the same the other way)
     }
+    bool card(const ScreenSculpt::OnMesh& d, std::array<glm::vec4, 8>& out, StampPack&, size_t) const override { // (ruleLayer in render/RuleShader.h)
+        const PlaneKernel& k = d.kernel;
+        out[6] = glm::vec4(k.sign * k.r * 0.08f * k.s, 0.0f, 0.0f, 0.0f);
+        out[7].x = kPartLayer;
+        return true;
+    }
     glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
         const PlaneKernel& k = d.kernel;
         const float f = brushFalloff(glm::length(p.x - k.center), k.r, k.focal);
