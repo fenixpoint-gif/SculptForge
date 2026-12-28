@@ -41,9 +41,12 @@ struct ClayBlock final : ScreenSculpt::Rule {
         }
         const float h = glm::dot(at - plane, n);
         if (!(k.sign * h < 0.0f)) return glm::vec3(0.0f);
+        // No point goes farther in one dab than the dab reaches (the pen's ray counts on it). Only where strokes cross built-up ground does the
+        // plane stand that far off a point; today's brush goes all the way there.
+        const float gap = std::copysign(std::min(std::abs(h), d.reach()), h);
         // The share of the pull, as PlaneKernel's Clay has it: the plane rises with the surface from dab to dab, so what builds goes with the number
         // of dabs times their pull. (What is left of the gap multiplying, 1 - (1 - pull)^share, built 3.4 times too high at a strong pull.)
-        return -n * (h * w * clayPull(k.s) * d.share);
+        return -n * (gap * w * clayPull(k.s) * d.share);
     }
 };
 

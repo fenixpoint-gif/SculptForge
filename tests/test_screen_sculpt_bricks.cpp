@@ -273,6 +273,7 @@ TEST(screen_rules_clay_block_on_a_thin_sheet_keeps_it_whole) {
     for (const float strength : {0.5f, 1.0f})
         for (const bool invert : {false, true}) {
             const Result thick = compare({.brush = BrushType::ClayBlock, .strength = strength, .invert = invert});
+            for (const float sheet : {0.05f, 0.2f}) compare({.brush = BrushType::Clay, .strength = strength, .invert = invert, .sheet = sheet}); // (Clay's figures beside: printed only)
             for (const float sheet : {0.05f, 0.1f, 0.2f}) {
                 const Result r = compare({.brush = BrushType::ClayBlock, .strength = strength, .invert = invert, .sheet = sheet});
                 std::printf("    of a thick body's height by today's brush: %.3f\n", double(r.top / thick.topToday));
