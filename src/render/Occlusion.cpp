@@ -58,6 +58,18 @@ vec2 toPixel(vec3 P) {
     vec4 c = uProj * vec4(P, 1.0);
     return uViewport.xy + (c.xy / c.w * 0.5 + 0.5) * uViewport.zw;
 }
+// The normal of the depths as taken, the same way as main()'s of the depths now: an edge misleads both alike.
+vec3 takenNormal(ivec2 p) {
+    const int K = 3;
+    vec3 P = posAt(p, texelFetch(uTaken, p, 0).r);
+    ivec2 to[4] = ivec2[4](p + ivec2(K, 0), p - ivec2(K, 0), p + ivec2(0, K), p - ivec2(0, K));
+    vec3 q[4];
+    for (int i = 0; i < 4; ++i) q[i] = posAt(to[i], texelFetch(uTaken, clamp(to[i], ivec2(0), ivec2(uFull) - 1), 0).r);
+    vec3 n = cross(abs(q[0].z - P.z) < abs(P.z - q[1].z) ? q[0] - P : P - q[1], abs(q[2].z - P.z) < abs(P.z - q[3].z) ? q[2] - P : P - q[3]);
+    vec3 toEye = uOrtho == 1 ? vec3(0.0, 0.0, 1.0) : normalize(-P);
+    n = dot(n, n) > 1e-30 ? normalize(n) : toEye;
+    return dot(n, toEye) < 0.0 ? -n : n;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy) * 2;
     float d = depthAt(p);
@@ -106,7 +118,8 @@ void main() {
     // (the mesh's own smooth normal, not the faceted one from the depth: a low-poly mesh shades smooth, and its facets
     // would otherwise stripe the shadow's edge along a grazing light)
     float facing = texelFetch(uColor, p, 0).a * 2.0 - 1.0;
-    if (uMoved == 1 && abs(d - texelFetch(uTaken, p, 0).r) > 1e-5) facing = dot(n, uLight); // (a point that has moved: its colour's facing is of where it was)
+    // (a point that has moved: its colour's facing is of where it was, and turns by as much as the depths' normal has)
+    if (uMoved == 1 && abs(d - texelFetch(uTaken, p, 0).r) > 1e-5) facing = clamp(facing + dot(n - takenNormal(p), uLight), -1.0, 1.0);
     if (uShadows == 1 && facing > -0.25) {
         // A cone around the light, wider with Softness: the penumbra. Three rays a pixel, a third of a turn apart in the
         // cone (each pixel's set turned by its noise), so the edge is a smooth gradient after the blur, not grain.
