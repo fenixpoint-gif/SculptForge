@@ -456,7 +456,8 @@ void App::applyViewEffects() {
                     pictureShadowsOver_, pictureShadowsFrames_ - 4);
         }
     }
-    renderer_.setPictureShadowsAnew(tier.hwTier != HwTier::Floor && !turbo_ && !pictureShadowsSlow_);
+    renderer_.setPictureShadowsAnew(tier.hwTier == HwTier::Floor ? "the floor hardware tier" : turbo_ ? "turbo" : pictureShadowsSlow_ ? "found too slow here" : nullptr,
+                                    viewEffectsDropped_ ? "effects dropped while the view moved or a stroke ran" : "shadows and occlusion off");
 }
 
 void App::drawViewEffectsControls(const char* idSuffix) {

@@ -4852,6 +4852,8 @@ bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int&
     if (facts && !takes && takeAhead(camera, scene, depth)) {
         w = pictureRect_.z, h = pictureRect_.w, view = pictureView_ = frameView_, proj = pictureProj_ = frameProj_;
         pictureOcclusion_ = aheadOcclusion_; // (as that picture was taken)
+        pictureHeldWhy_ = aheadHeldWhy_;
+        notePicturePress(true);
         return pictureHeld_ = wasAhead_ = true;
     }
     ahead_ = Ahead::None;
@@ -4869,7 +4871,16 @@ bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int&
         return false;
     }
     w = rect.z, h = rect.w, view = pictureView_ = frameView_, proj = pictureProj_ = frameProj_;
+    notePicturePress(false);
     return pictureHeld_ = true;
+}
+
+void Renderer::notePicturePress(bool ahead) const {
+    if (pictureShadowsAnew())
+        SDL_Log("picture stroke: press, view shadows worked out anew (picture %s)", ahead ? "taken ahead" : "taken at the press");
+    else
+        SDL_Log("picture stroke: press, view shadows held as they were: %s (picture %s)", pictureHeldWhy_ ? pictureHeldWhy_ : "unknown",
+                ahead ? "taken ahead" : "taken at the press");
 }
 
 bool Renderer::pictureByDabs(const glm::mat4& view, const glm::mat4& proj) {
@@ -5041,8 +5052,8 @@ bool Renderer::activeDepth(std::vector<float>& depth) {
 void Renderer::pictureUnpass() {
     if (!pictureShadowsAnew()) return;
     const bool split = pictureViewport_.multi && pictureViewport_.w > 0;
-    if (!split && !occlusion_.keep(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {}; // (held as it is)
-    else if (!occlusion_.unkept(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {};
+    if (!split && !occlusion_.keep(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {}, pictureHeldWhy_ = "keep() refused"; // (held as it is)
+    else if (!occlusion_.unkept(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {}, pictureHeldWhy_ = "unkept() refused";
     pictureDirty_ = true, pictureShowing_ = false;
 }
 
@@ -5057,7 +5068,9 @@ GLuint Renderer::pictureShadowed() {
     }
     m.changed = pictureDirty_ || !(pictureLook_ == pictureShadowedLook_);
     pictureDirty_ = false, pictureShadowedLook_ = pictureLook_;
-    return occlusion_.relight(pictureOcclusion_, m, pictureProj_, glm::vec4(pictureRect_));
+    const GLuint shown = occlusion_.relight(pictureOcclusion_, m, pictureProj_, glm::vec4(pictureRect_));
+    if (!shown && m.changed) SDL_Log("picture stroke: view shadows not shown: relight() refused");
+    return shown;
 }
 
 int Renderer::drawView(const Camera& camera, int width, int height, const RenderSettings& settings, const Viewport& viewport,
@@ -5126,6 +5139,7 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
         // (The view and its depths are copied when a picture is taken, not in every frame. A split view draws its other pane after this one: there
         // the copy is made now, while the view rests.)
         pictureOcclusion_ = pictureShadowsAnew_ && occlusionDrawn_ && (!pane || (!cameraMoved_ && occlusion_.keep(viewResolveFbo_, w, h))) ? frameOcclusion_ : OcclusionParams{};
+        pictureHeldWhy_ = !pictureShadowsAnew_ ? pictureWhyNot_ : !occlusionDrawn_ ? pictureWithout_ : "split view: keep() refused while the view moved";
         viewSpoiled_ = false;
     };
     if (scale < 0.999f && !directView_ && !scaleFailed_ && pane) {
