@@ -3,6 +3,7 @@
 #include "core/ScreenAlpha.h"
 
 #include "core/Sculpt.h"
+#include "core/StampPack.h"
 #include "core/ThreadPool.h"
 
 #include <algorithm>
@@ -40,6 +41,14 @@ struct Shaped final : ScreenSculpt::Rule {
         else return glm::vec3(0.0f);
         if (f > 0.0f && shape.stencil) f *= shape.through(p.x, lying.w * stencilEach);
         return f > 0.0f ? k.offsetWith(d.heightAt(p), f) * d.share : glm::vec3(0.0f);
+    }
+    bool card(const ScreenSculpt::OnMesh& d, std::array<glm::vec4, 8>& out, StampPack& pack, size_t most) const override {
+        if ((!shape.shaped() && !shape.stencil) || !(d.own.w > 0.0f)) return false; // (round: the brush's own formula has it)
+        StampPack::Two two;
+        if (!pack.add(d, shape, stencilEach, most, two)) return false;
+        out[5] = two[0], out[6] = two[1], out[7].x = kPartStamp, out[7].y = two[1].w;
+        if (!(d.kernel.type == BrushType::Clay || d.kernel.type == BrushType::Flatten || (d.kernel.type == BrushType::Trim && d.kernel.sign < 0.0f))) out[7].z = 0.0f; // (OnMesh::heightAt)
+        return true;
     }
     void onPlane(ScreenSculpt::OnMesh& d, const Sample& s) const override {
         constexpr size_t kPart = 1 << 15;

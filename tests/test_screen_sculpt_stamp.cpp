@@ -12,6 +12,7 @@
 #include "core/RollStroke.h"
 #include "core/ScreenAlpha.h"
 #include "core/ScreenSculpt.h"
+#include "core/ScreenSculptRay.h"
 #include "core/Sculpt.h"
 #include "core/Stencil.h"
 
@@ -21,6 +22,8 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <memory>
 
 using namespace sf;
 
@@ -99,6 +102,35 @@ struct Result {
     float high = 0, wide = 0, apart = 0, most99 = 0; // of today's height; its area; the farthest apart at one point, and at 99 of 100, of today's height
     float itself = 0, itself99 = 0;                  // ... of today's brush against itself, laid a little elsewhere: nobody can come nearer than that
     size_t turned = 0, turnedToday = 0, turnedItself = 0, touched = 0; // triangles
+};
+
+// The pen's place and the planes' points from the mesh as the dabs so far leave it, as the app has them (app/PicturePick.h); without it a stroke goes by the picture and
+// by normals that were only carried along: off at a rim.
+class Pen : public ScreenSculpt::Picker {
+public:
+    // The ray through a place of the picture and the distance to it that counts, exactly as today's side of the test has them.
+    using Hit = std::function<bool(MeshRay&, glm::vec2, ScreenSculpt::Picked&)>;
+    Pen(const Mesh& mesh, const BVH& tree, Hit hit) : mesh_(mesh), tree_(tree), hit_(std::move(hit)) { ray_.begin(mesh, tree); }
+    bool holds() const override { return true; }
+    bool pick(const ScreenSculpt::Dab& d, bool, ScreenSculpt::Picked& out) override { return hit_(ray_, {d.x, d.y}, out); }
+    void laid(const ScreenSculpt::OnMesh& dab) override { ray_.add(dab); }
+    void mirrored(const SymCopy& copy) override { ray_.mirror(copy); }
+    void within(const glm::vec3& centre, float radius, std::vector<uint32_t>& points) const override { tree_.queryVertices(mesh_, centre, radius, points); }
+    float moved(const glm::vec3& centre, float radius) const override { return ray_.moved(centre, radius); }
+    Stands point(uint32_t v) override {
+        const MeshRay::At& at = ray_.at(v);
+        return {at.x, at.normal, at.lean, at.weight, at.otherWeight, at.otherLean};
+    }
+    glm::vec3 place(uint32_t v) override { return ray_.place(v); }
+    void ask(std::span<const uint32_t> points, const glm::vec3& centre, float radius) override { ray_.ask(points, centre, radius); }
+    void normals(std::span<const uint32_t> points, glm::vec3* out) override { ray_.normals(points, out); }
+    bool weighs() const override { return false; }
+
+private:
+    const Mesh& mesh_;
+    const BVH& tree_;
+    Hit hit_;
+    MeshRay ray_;
 };
 
 Result compare(const Case& c) {
@@ -186,6 +218,15 @@ Result compare(const Case& c) {
         ScreenSculpt pic; // (a fresh picture for each, as in the app)
         CHECK(pic.begin(v, depthOf(ours, v)));
         pic.ground(ours, 1); // (each dab its plane from the mesh, as in the app)
+        PickSmoother ourSteady;
+        pic.pickWith(std::make_shared<Pen>(ours, ourTree, [&](MeshRay& mesh, glm::vec2 at, ScreenSculpt::Picked& out) {
+            const glm::vec2 ndc = at / float(kSize) * 2.0f - 1.0f;
+            const glm::vec3 ray = glm::normalize(glm::vec3(back * glm::vec4(ndc.x / v.proj[0][0], ndc.y / v.proj[1][1], -1.0f, 0.0f)));
+            RayHit hit;
+            if (!mesh.cast(eye, ray, hit, false)) return false;
+            out.at = eye + ray * ourSteady.filter(hit.t, 0.5f * kRadius), out.radius = r / px * -(v.view * glm::vec4(out.at, 1.0f)).z;
+            return true;
+        }));
         CHECK(by.beginStroke(today, "Sculpt"));
         for (Beside& b : besides) {
             CHECK(b.by.beginStroke(b.mesh, "Sculpt"));
@@ -207,6 +248,8 @@ Result compare(const Case& c) {
         std::vector<glm::vec3> moves;
         pic.lay(ours, scratch, points, moves);
         CHECK(pic.beyond() == 0);
+        CHECK(pic.picks());
+        pic.pickWith(nullptr); // (it borrows the mesh, which moves now)
         CHECK(our.beginStroke(ours, "Sculpt"));
         our.moveVertices(ours, ourTree, points, moves);
         our.endStroke();
@@ -300,6 +343,20 @@ TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
     for (const Kind kind : {Kind::Alpha, Kind::Roll})
         for (const float strength : {0.25f, 0.5f, 1.0f}) sameAsToday({.kind = kind, .folds = kRim, .strength = strength, .brush = BrushType::Clay});
     compare({.kind = Kind::Round, .folds = 0.05f, .brush = BrushType::Clay}); // (beside Clay with an alpha: what is Clay's own)
+}
+
+// Clay at a rim, raised and carved, once and ten times over: as today's brush there. Under the Stencil only shown: that stays with the mesh (ScreenAlpha::takes).
+TEST(screen_sculpt_clay_at_a_rim_is_the_brush_on_the_mesh) {
+    for (const Kind kind : {Kind::Round, Kind::Stencil})
+        for (const bool carved : {false, true}) {
+            std::vector<Case> cases;
+            for (const float strength : {0.25f, 0.5f, 1.0f}) cases.push_back({.kind = kind, .folds = kRim, .strength = strength, .brush = BrushType::Clay, .invert = carved});
+            cases.push_back({.kind = kind, .folds = kRim, .strokes = 10, .brush = BrushType::Clay, .invert = carved});
+            for (const Case& c : cases) {
+                if (kind == Kind::Round) sameAsToday(c);
+                else compare(c);
+            }
+        }
 }
 
 // A held point stays where it is, to the last bit, one that is hidden too, and a half held one goes about half the way: whatever shapes the dab.

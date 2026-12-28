@@ -166,6 +166,7 @@ add_library(sculptforge_core STATIC
   src/core/ModifierBrush.cpp
   src/core/SculptBatch.cpp
   src/core/ScreenAlpha.cpp
+  src/core/StampPack.cpp
   src/core/ScreenSculpt.cpp
   src/core/ScreenSculptAgain.cpp
   src/core/ScreenSculptAhead.cpp
@@ -961,6 +962,7 @@ if(SCULPTFORGE_BUILD_APP)
     src/render/Renderer.cpp
     src/render/RendererStill.cpp
     src/render/RendererPicture.cpp
+    src/render/ProgramMaking.cpp
     src/render/RendererAhead.cpp
     src/render/StillImage.cpp
     src/render/UvView.cpp
@@ -1468,6 +1470,12 @@ if(SCULPTFORGE_BUILD_TESTS)
     target_link_libraries(picture_shade PRIVATE sculptforge_core SDL3::SDL3)
     add_test(NAME picture_shade COMMAND picture_shade)
     set_tests_properties(picture_shade PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen")
+    # What the card does with a dab that has a rule of its own, place by place beside the rule itself, for every part of render/RuleShader.h.
+    add_executable(rule_shader tests/tools/rule_shader.cpp src/render/GL.cpp)
+    target_include_directories(rule_shader PRIVATE src)
+    target_link_libraries(rule_shader PRIVATE sculptforge_core SDL3::SDL3)
+    add_test(NAME rule_shader COMMAND rule_shader)
+    set_tests_properties(rule_shader PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=offscreen")
   endif()
   if(SCULPTFORGE_BUILD_APP) # the start-up splash by each of its three ways onto the window (surface, renderer, software), on SDL's dummy driver
     add_test(NAME splash_paths COMMAND sculptforge --splash-selftest)
@@ -3731,7 +3739,9 @@ if(SCULPTFORGE_BUILD_TESTS)
       # Strokes on the picture with an alpha, the Stencil and Roll, against the same strokes with the brush on the mesh.
       add_test(NAME ui_picture_stroke_stamps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_stamp_take.py
                                                      $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/stamp-take)
-      set_tests_properties(ui_picture_stroke_stamps PROPERTIES LABELS ui TIMEOUT 900 RUN_SERIAL TRUE)
+      add_test(NAME ui_picture_stroke_stamps_clay COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_stamp_take.py
+                                                          $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/stamp-take-clay clay)
+      set_tests_properties(ui_picture_stroke_stamps ui_picture_stroke_stamps_clay PROPERTIES LABELS ui TIMEOUT 900 RUN_SERIAL TRUE)
       # Strokes on the picture in the unlit view, a split view and at another view resolution (only the app's own loop paints there).
       add_test(NAME ui_picture_stroke_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_views_take.py
                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes

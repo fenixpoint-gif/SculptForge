@@ -53,6 +53,27 @@ bool ScreenSculpt::packed(const OnMesh& dab, std::array<glm::vec4, 5>& out, cons
     return true;
 }
 
+bool ScreenSculpt::packedRule(const OnMesh& dab, std::array<glm::vec4, 8>& out, StampPack& pack, size_t most, const SymCopy* copy) {
+    if (!dab.rule) return false;
+    if (copy) {
+        if (!packedRule(dab.uneven ? dab.other() : dab, out, pack, most)) return false;
+        for (int i : {0, 2}) out[size_t(i)] = glm::vec4(copy->inversePoint(glm::vec3(out[size_t(i)])), out[size_t(i)].w);
+        for (int i : {1, 3, 5}) out[size_t(i)] = glm::vec4(copy->inverseDir(glm::vec3(out[size_t(i)])), out[size_t(i)].w);
+        out[4].y += kImage;
+        return true;
+    }
+    OnMesh plain = dab;
+    plain.rule = nullptr;
+    const PlaneKernel& k = dab.kernel;
+    std::array<glm::vec4, 5> five;
+    if (!packed(plain, five)) // (no brush of the kernel's: its place, its plane, its falloff and its share, and nothing that moves)
+        five = {glm::vec4(k.center, k.r), glm::vec4(k.areaNormal, 0.0f), glm::vec4(k.areaCenter, 0.0f), glm::vec4(0.0f),
+                glm::vec4(k.focal != 0.0f ? std::exp2(2.0f * std::clamp(k.focal, -1.0f, 1.0f)) : 1.0f, 1.0f, 0.0f, dab.share)};
+    std::copy(five.begin(), five.end(), out.begin());
+    out[5] = out[6] = glm::vec4(0.0f), out[7] = glm::vec4(-1.0f, 0.01f * k.r, dab.farBehind, 0.0f);
+    return dab.rule->card(dab, out, pack, most);
+}
+
 bool ScreenSculpt::onCard(BrushType brush, const Rule* rule) {
     OnMesh d;
     d.kernel.type = brush, d.rule = rule ? rule : ruleOf(brush);

@@ -437,10 +437,10 @@ static size_t nodesLooked(BrushType type, const Dress& dress) {
     ray.begin(start, tree);
     std::vector<std::shared_ptr<const ScreenSculpt::Rule>> held;
     for (int k = 0; k < 24; ++k) {
-        const float at = -0.4f + 0.04f * float(k);
+        const float at = -0.4f + 0.04f * float(k), ring = 0.7f; // (the middle of the torus's tube)
         const glm::vec3 way(0.0f, -1.0f, 0.0f);
         RayHit hit;
-        if (!ray.cast(glm::vec3(std::cos(at), 3.0f, std::sin(at)), way, hit)) continue;
+        CHECK(ray.cast(glm::vec3(ring * std::cos(at), 3.0f, ring * std::sin(at)), way, hit));
         DabParams p;
         p.center = hit.position, p.viewDir = way, p.radius = 0.25f, p.strength = 0.5f, p.strokeDelta = glm::vec3(0.0f, 0.0f, 1.0f);
         ScreenSculpt::OnMesh d;
@@ -539,9 +539,11 @@ TEST(mesh_ray_a_brush_that_goes_toward_a_place_says_how_far_off_it_is) {
     };
     const auto going = [](float part, bool counts) { return [=](ScreenSculpt::OnMesh&) { return std::make_shared<const Toward>(part, counts); }; };
     const size_t to = cornersOutside(BrushType::Standard, false, 0.0f, going(1.0f, true)), away = cornersOutside(BrushType::Standard, false, 0.0f, going(-0.25f, true)),
-                 wrong = cornersOutside(BrushType::Standard, false, 0.0f, going(-0.25f, false));
-    std::printf("toward a place: %zu corners outside, away from it %zu, away without what they have gone %zu\n", to, away, wrong);
+                 far = cornersOutside(BrushType::Standard, false, 0.0f, going(-1.0f, true)),
+                 wrong = cornersOutside(BrushType::Standard, false, 0.0f, going(-1.0f, false));
+    std::printf("toward a place: %zu corners outside, away from it %zu and %zu, away without what they have gone %zu\n", to, away, far, wrong);
     CHECK(to == 0);
+    CHECK(far == 0);
     CHECK(away == 0);
     CHECK(wrong > 0);
 }
