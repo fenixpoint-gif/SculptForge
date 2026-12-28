@@ -5037,7 +5037,7 @@ GLuint Renderer::pictureShadowed() {
     if (!pictureShadowsAnew()) return 0;
     const PictureSurface& s = picture_.surface();
     OcclusionPass::Moved m;
-    m.view = viewResolveFbo_, m.drawn = s.drawnColour(), m.depth = s.drawnDepth(), m.behind = s.behindDepth();
+    m.view = viewResolveFbo_, m.drawn = s.drawnColour(), m.depth = s.drawnDepth(), m.held = s.heldDepth(), m.behind = s.behindDepth();
     for (int k = 0; k < 2; ++k) {
         const PictureSurface::Box& b = s.drawnBoxes()[k];
         if (!b.empty()) m.boxes[k] = glm::ivec4(b.x0, b.y0, b.x1, b.y1) + glm::ivec4(pictureRect_.x, pictureRect_.y, pictureRect_.x, pictureRect_.y);

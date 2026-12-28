@@ -51,6 +51,7 @@ public:
     struct Moved {
         GLuint view = 0;                   // the picture as shown, without the pass (framebuffer, the kept size, single sample)
         GLuint drawn = 0, depth = 0;       // what has been drawn anew over it (alpha > 0.7: that depth counts), within `boxes`
+        GLuint held = 0;                   // the picture's own depths as taken
         GLuint behind = 0;                 // the depths of the other Parts, or 0: a point that has sunk behind one shows that one
         glm::ivec4 boxes[2]{};             // x0, y0, x1, y1 in target pixels, y up; empty ones skipped
     };

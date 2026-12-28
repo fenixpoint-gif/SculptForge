@@ -445,8 +445,9 @@ void App::applyViewEffects() {
     if (renderer_.pictureStands() && renderer_.pictureShadowsAnew()) {
         const double now2 = ImGui::GetTime(), ms = (now2 - pictureShadowsAt_) * 1000.0;
         pictureShadowsAt_ = now2;
-        if (ms < 500.0) pictureShadowsMs_ = 0.7 * pictureShadowsMs_ + 0.3 * ms;
-        if (!pictureShadowsSlow_ && pictureShadowsMs_ > 1250.0 / double(std::clamp(tier.targetHz, 30, 60))) {
+        if (ms < 500.0) pictureShadowsMs_ = 0.7 * pictureShadowsMs_ + 0.3 * ms; // (else: a new picture, long after the last)
+        else pictureShadowsFrames_ = 0, pictureShadowsMs_ = 0.0;
+        if (++pictureShadowsFrames_ > 8 && !pictureShadowsSlow_ && pictureShadowsMs_ > 1250.0 / double(std::clamp(tier.targetHz, 30, 60))) {
             pictureShadowsSlow_ = true;
             SDL_Log("picture stroke: view shadows worked out anew cost too much here (%.1f ms a frame): held as at the press from the next stroke on", pictureShadowsMs_);
         }

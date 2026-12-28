@@ -72,6 +72,7 @@ public:
     GLuint drawnColour() const { return out_.id; } // (what draw() drew, for the pass that works the view's shadows out anew)
     GLuint drawnDepth() const { return outDepth_; }
     GLuint behindDepth() const { return held_.behindDepth; }
+    GLuint heldDepth() const { return held_.depth; }
     int frames() const { return frames_; } // drawn since begin()
     int wholeFrames() const { return wholes_; } // those of them with nothing kept from the one before
 

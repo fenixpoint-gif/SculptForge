@@ -207,12 +207,13 @@ void main() {
 
 // The depths as taken, and over them what has been drawn anew.
 const char* kMergeFS = R"(#version 330 core
-uniform sampler2D uTaken, uDrawn, uDrawnDepth, uBehind;
+uniform sampler2D uTaken, uDrawn, uDrawnDepth, uBehind, uHeld;
 uniform int uUse, uHasBehind;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     float d = texelFetch(uTaken, p, 0).r;
-    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7) {
+    // Only where the picture's own depth says the point has gone elsewhere: at an edge its depth (the pixel's middle) is not the view's (a sample's).
+    if (uUse == 1 && texelFetch(uDrawn, p, 0).a > 0.7 && abs(texelFetch(uDrawnDepth, p, 0).r - texelFetch(uHeld, p, 0).r) > 1e-5) {
         d = texelFetch(uDrawnDepth, p, 0).r;
         if (uHasBehind == 1) d = min(d, texelFetch(uBehind, p, 0).r);
     }
@@ -503,9 +504,9 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
     gl::DepthFunc(kAlways);
     gl::DepthMask(GL_TRUE);
     gl::UseProgram(mergeProg_);
-    const char* names[4] = {"uTaken", "uDrawn", "uDrawnDepth", "uBehind"};
-    const GLuint in[4] = {keptDepth_, m.drawn, m.depth, m.behind};
-    for (int i = 3; i >= 0; --i) {
+    const char* names[5] = {"uTaken", "uDrawn", "uDrawnDepth", "uBehind", "uHeld"};
+    const GLuint in[5] = {keptDepth_, m.drawn, m.depth, m.behind, m.held};
+    for (int i = 4; i >= 0; --i) {
         gl::Uniform1i(gl::GetUniformLocation(mergeProg_, names[i]), i);
         gl::ActiveTexture(GL_TEXTURE0 + GLenum(i)), gl::BindTexture(GL_TEXTURE_2D, in[i]);
     }
@@ -519,7 +520,7 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
         if (b.x < b.z && b.y < b.w) gl::Scissor(b.x, b.y, b.z - b.x, b.w - b.y), gl::DrawArrays(GL_TRIANGLES, 0, 3);
     gl::Disable(GL_SCISSOR_TEST);
     gl::DepthFunc(GL_LEQUAL);
-    for (int i = 3; i >= 0; --i) gl::ActiveTexture(GL_TEXTURE0 + GLenum(i)), gl::BindTexture(GL_TEXTURE_2D, 0);
+    for (int i = 4; i >= 0; --i) gl::ActiveTexture(GL_TEXTURE0 + GLenum(i)), gl::BindTexture(GL_TEXTURE_2D, 0);
     // The pass, on a copy of what is shown.
     gl::BindFramebuffer(GL_READ_FRAMEBUFFER, m.view);
     gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, keptFbo_[1]);
