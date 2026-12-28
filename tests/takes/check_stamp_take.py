@@ -28,6 +28,10 @@ CASES = [
     # plain strokes and stamped ones by turns: the card moves the picture under the one, the processor under the other, never both on one picture
     ("mixed", ["run brush_set_alpha name=round"], ["drag_frames 0.34 0.38 0.47 0.40 8 m", "run brush_set_alpha name=scales", "drag_frames 0.34 0.44 0.47 0.46 8 n",
                                                    "run brush_set_alpha name=round", "drag_frames 0.34 0.50 0.47 0.52 8 o"], []),
+    # Clay takes an alpha and Roll as well
+    ("clay", ["key 2", "wait 0.3", "run brush_set_alpha name=scales"], [LINE + "p"], []),
+    ("claycarved", [], ["hold alt", LINE + "q", "hold none"], []),
+    ("clayroll", ["run brush_alpha_options roll=true"], [LINE + "r"], ["run brush_alpha_options roll=false"]),
 ]
 STROKES = sum(1 for c in CASES for s in c[2] if s.startswith("drag_frames"))
 

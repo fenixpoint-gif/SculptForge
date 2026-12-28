@@ -107,7 +107,7 @@ const char* App::screenFirstRefusal(bool anyBrush) {
         if (!strokeSculpt_ || strokePaint_ || strokeMask_ || strokeFaceGroup_) return "painting and masking";
         if (strokeRecipe() || !screenFirstTakes(strokeBrush_)) return "this brush";
         if (strokeType_ != StrokeType::Dots && strokeType_ != StrokeType::LazyMouse) return "this stroke type";
-        if (screenFirstShaped() && !ScreenAlpha::takes(strokeBrush_)) return "an alpha or a stencil";
+        if (screenFirstShaped() && !ScreenAlpha::takes(strokeBrush_, doc_.stencil.active())) return "an alpha or a stencil";
         if (!accumulate_ || autoMask_.any() || uiPrefs_.connectedOnly || uiPrefs_.viewFalloff || uiPrefs_.contactFacing || uiPrefs_.visibleOnly) return "a brush option";
     }
     if (Sculptor::copies(symmetry_).size() != 1) return "symmetry";

@@ -23,8 +23,8 @@ struct ScreenAlpha {
 
     bool shaped() const { return alpha && !alpha->empty(); }
     float reach() const; // of the radius: an alpha fills its square to the corners
-    // Whether kernel brush `brush` can take one here. (A brush with a formula of its own weighs it there, with the two below.)
-    static bool takes(BrushType brush);
+    // Whether kernel brush `brush` can take one here, with the Stencil in it or not. (A brush with a formula of its own weighs it there, with the two below.)
+    static bool takes(BrushType brush, bool stencil);
     // The dab as it lies on a plane with this normal, and how many points it finds under it: a finer pattern than those can show is averaged.
     glm::vec4 lie(const glm::vec3& normal, float points) const;
     // `lying`: lie()'s. The alpha at `o` from the dab's middle, by itself and with the falloff an alpha has; what the Stencil lets through at `x`,

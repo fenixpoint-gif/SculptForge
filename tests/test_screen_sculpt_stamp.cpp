@@ -250,7 +250,7 @@ Result compare(const Case& c) {
 
 // What isn't as today yet, and does no damage: the height is today's, nothing more than a tenth over today's turns over. Each says so in the log.
 const char* known(const Case& c) {
-    if (c.brush == BrushType::Clay) return "Clay with an alpha on folds turns a few more triangles (it stays with the mesh: ScreenAlpha::takes)";
+    if (c.brush == BrushType::Clay) return "Clay with an alpha on folds turns a few more triangles";
     if (c.strokes > 1) return "ten strokes in one spot turn a few more triangles";
     return nullptr;
 }
@@ -289,7 +289,7 @@ TEST(screen_sculpt_roll_is_the_brush_on_the_mesh) { rows(Kind::Roll); }
 TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
     for (const BrushType brush : {BrushType::Clay, BrushType::Flatten, BrushType::Crease}) sameAsToday({.kind = Kind::Alpha, .folds = 0.05f, .brush = brush});
     sameAsToday({.kind = Kind::Both});
-    CHECK(!ScreenAlpha::takes(BrushType::Clay)); // (at a rim it isn't as today: only compared elsewhere)
+    CHECK(ScreenAlpha::takes(BrushType::Clay, false) && !ScreenAlpha::takes(BrushType::Clay, true)); // (under the Stencil at a rim it isn't as today: only compared elsewhere)
     for (const Kind kind : {Kind::Alpha, Kind::Stencil}) {
         sameAsToday({.kind = kind, .brush = BrushType::Clay});
         sameAsToday({.kind = kind, .folds = 0.05f, .strength = 1.0f, .brush = BrushType::Clay});
@@ -297,6 +297,8 @@ TEST(screen_sculpt_other_brushes_take_a_stamp_too) {
         sameAsToday({.kind = kind, .strokes = 10, .brush = BrushType::Clay});
     }
     sameAsToday({.kind = Kind::Roll, .folds = 0.05f, .brush = BrushType::Clay});
+    for (const Kind kind : {Kind::Alpha, Kind::Roll})
+        for (const float strength : {0.25f, 0.5f, 1.0f}) sameAsToday({.kind = kind, .folds = kRim, .strength = strength, .brush = BrushType::Clay});
     compare({.kind = Kind::Round, .folds = 0.05f, .brush = BrushType::Clay}); // (beside Clay with an alpha: what is Clay's own)
 }
 
