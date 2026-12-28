@@ -69,8 +69,8 @@ void App::setPictureStrokes(bool on) {
 
 bool App::screenFirstTakes(BrushType b) { return b == BrushType::Standard || b == BrushType::Clay; }
 
-const char* App::screenFirstRefusal(bool anyBrush) {
-    // A graphics card in software draws a frame slower than the brush works.
+// A graphics card in software draws a frame slower than the brush works.
+static bool softwareCard() {
     static const bool software = [] {
         for (const char* test : {"SF_SCREEN_FIRST", "SF_PICTURE_SOFTWARE"}) // (tests on a computer without a graphics card)
             if (const char* v = std::getenv(test); v && *v == '1') return false;
@@ -80,9 +80,18 @@ const char* App::screenFirstRefusal(bool anyBrush) {
             if (name.find(s) != std::string::npos) return true;
         return name.empty();
     }();
+    return software;
+}
+
+// The shown model is one for strokes on the picture, whatever stands in the way of the next one (symmetry, a brush): their programs are made at rest.
+bool App::screenFirstAhead() const {
+    return screenFirstOn() && doc_.mesh.vertexCount() >= heavyFrom() && !doc_.mesh.micro && !softwareCard() && !renderer_.pictureFailed();
+}
+
+const char* App::screenFirstRefusal(bool anyBrush) {
     const Mesh& mesh = doc_.mesh;
     if (mesh.vertexCount() < heavyFrom()) return "a light model";
-    if (software || renderer_.pictureFailed()) return "this graphics card";
+    if (softwareCard() || renderer_.pictureFailed()) return "this graphics card";
     if (!anyBrush) {
         if (!strokeSculpt_ || strokePaint_ || strokeMask_ || strokeFaceGroup_) return "painting and masking";
         if (strokeRecipe() || !screenFirstTakes(strokeBrush_)) return "this brush";
@@ -150,6 +159,18 @@ void App::screenFirstBegin() {
     if (const char* why = screenFirstRefusal()) {
         pictureWhy_ = doc_.mesh.vertexCount() < heavyFrom() ? "" : why;
         SDL_Log("picture stroke: not this one (%s)", why);
+        return;
+    }
+    // Its programs are made while the view rests (RendererAhead.cpp). A press before that, right after a model is opened the first time, would stand
+    // still for them, 1.8 s with an empty shader cache: this one stroke goes the way it did before. (Tests press at once; SF_PICTURE_AT_ONCE=0: as for a person.)
+    static const bool atOnce = [] {
+        if (const char* v = std::getenv("SF_PICTURE_AT_ONCE"); v && *v) return *v != '0';
+        const char* on = std::getenv("SF_SCREEN_FIRST");
+        return std::getenv("SF_SCREEN_FIRST_VERTICES") || (on && *on == '1');
+    }();
+    if (!atOnce && !renderer_.pictureProgramsReady()) {
+        pictureWhy_ = "the view was not ready";
+        SDL_Log("picture stroke: not this one (its programs are still being made)");
         return;
     }
     pictureWhy_.clear();
@@ -303,6 +324,7 @@ void App::screenFirstNear() {
         pictureNearFrames_ = 0, pictureNearWorst_ = pictureNearFrame_ = 0.0, pictureNearLast_ = 0;
         return;
     }
+    if (renderer_.strokeProgramsWantFrame() && !renderer_.pictureProgramsReady()) return; // (first the programs, from their one list: RendererAhead.cpp; those frames come by themselves)
     const Uint64 t0 = SDL_GetTicksNS();
     if (pictureNearLast_) pictureNearFrame_ = std::max(pictureNearFrame_, double(t0 - pictureNearLast_) * 1e-6); // (the card's share of a piece is in the frame after it)
     pictureNearLast_ = 0;
