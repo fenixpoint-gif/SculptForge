@@ -57,6 +57,7 @@ struct Case {
     float folds = -1.0f, tilt = 0.0f, strength = 0.5f;
     bool invert = false;
     size_t ground = 1;                 // pic.ground() takes every n-th point: the app's way (0: never called)
+    float sheet = 0.0f;                // a second wall this far behind the first, in brush radii (a thin sheet)
     bool axis = true, smoother = true; // today's brush as the app feeds it: the view's axis, and the pick's filter (DabPick.h)
 };
 
@@ -65,6 +66,7 @@ struct Result {
     float high = 0, wide = 0, apart = 0;
     float farthest = 0; // the longest move one dab gave one point, of that dab's reach
     size_t turned = 0, turnedToday = 0, touched = 0;
+    float wall = 1, wallToday = 1, back = 0, backToday = 0; // a sheet: its least thickness, of what it was; the far wall's move, in radii
 };
 
 Result compare(const Case& c) {
@@ -76,6 +78,16 @@ Result compare(const Case& c) {
             p += n * (0.05f * fold) + side * (c.folds * std::cos(a * 28.0f) * fold);
         }
     ours.recomputeAllNormals();
+    const uint32_t layer = uint32_t(ours.positions.size());
+    if (c.sheet > 0.0f) { // the far wall, facing the other way
+        const std::vector<glm::vec3> under = ours.positions;
+        const std::vector<glm::uvec3> faces = ours.triangles;
+        for (const glm::vec3& p : under) ours.positions.push_back(p - n * (c.sheet * kRadius));
+        for (const glm::uvec3& q : faces) ours.triangles.push_back(glm::uvec3(q.x, q.z, q.y) + layer);
+        ours.normals.resize(ours.positions.size());
+        ours.rebuildTopology();
+        ours.recomputeAllNormals();
+    }
     Mesh today = ours;
     const Mesh was = ours;
     const float a = glm::radians(c.tilt);
@@ -193,6 +205,17 @@ Result compare(const Case& c) {
                 c.path == Path::Straight ? "straight" : c.path == Path::Cross ? "cross" : "flip", c.folds < 0 ? "level" : "leaning", double(c.tilt), double(c.strength * 100.0f),
                 double(out.high), double(out.wide), double(out.apart), out.turned, out.turnedToday);
     std::fflush(stdout);
+    if (c.sheet > 0.0f) {
+        const float thick = c.sheet * kRadius;
+        for (uint32_t i = 0; i < layer; ++i) {
+            out.wall = std::min(out.wall, glm::dot(ours.positions[i] - ours.positions[layer + i], n) / thick);
+            out.wallToday = std::min(out.wallToday, glm::dot(today.positions[i] - today.positions[layer + i], n) / thick);
+            out.back = std::max(out.back, glm::distance(ours.positions[layer + i], was.positions[layer + i]) / kRadius);
+            out.backToday = std::max(out.backToday, glm::distance(today.positions[layer + i], was.positions[layer + i]) / kRadius);
+        }
+        std::printf("    sheet %.2f r %s: wall left %.3f (today %.3f), far wall moved %.4f r (today %.4f)\n", double(c.sheet), c.invert ? "carved" : "raised",
+                    double(out.wall), double(out.wallToday), double(out.back), double(out.backToday));
+    }
     out.ours = std::move(ours);
     return out;
 }
@@ -233,4 +256,17 @@ TEST(screen_rules_clay_block_and_layer_move_no_point_farther_than_they_reach) {
                     CHECK(r.farthest > 0.0f);
                     CHECK(r.farthest <= 1.0f);
                 }
+}
+
+// Thin sheets: the plane must not take its place from the far wall too (the wall as thick as today's brush leaves it, the far one as still).
+TEST(screen_rules_clay_block_on_a_thin_sheet_is_the_brush_on_the_mesh) {
+    for (const float sheet : {0.05f, 0.1f, 0.2f})
+        for (const float strength : {0.5f, 1.0f})
+            for (const bool invert : {false, true}) {
+                const Result r = compare({.brush = BrushType::ClayBlock, .strength = strength, .invert = invert, .sheet = sheet});
+                CHECK(std::abs(r.high - 1.0f) < 0.08f);
+                CHECK(r.wall >= std::min(r.wallToday, 1.0f) - 0.03f);
+                CHECK(r.back <= r.backToday + 0.001f);
+                CHECK(r.turned <= r.turnedToday + r.touched / 10000);
+            }
 }
