@@ -6,6 +6,7 @@
 #include "TestHarness.h"
 
 #include "app/DabPick.h"
+#include "app/PicturePick.h"
 #include "core/BVH.h"
 #include "core/Primitives.h"
 #include "core/ScreenSculpt.h"
@@ -67,6 +68,7 @@ struct Result {
     float farthest = 0; // the longest move one dab gave one point, of that dab's reach
     size_t turned = 0, turnedToday = 0, touched = 0;
     float wall = 1, wallToday = 1, back = 0, backToday = 0; // a sheet: its least thickness, of what it was; the far wall's move, in radii
+    float top = 0, topToday = 0;                            // the highest (deepest) move along the ground's normal
 };
 
 Result compare(const Case& c) {
@@ -143,6 +145,11 @@ Result compare(const Case& c) {
     ScreenSculpt::Scratch scratch;
     ScreenSculpt pic;
     CHECK(pic.begin(v, depthOf(ours, v)));
+    { // the mesh, lent while the pen is down, as the app lends it
+        PicturePickFrom from;
+        from.pick.camera = cam, from.pick.canvas = glm::vec4(0.0f, 0.0f, float(kSize), float(kSize));
+        pic.pickWith(std::make_shared<PicturePick>(from, ours, ourTree));
+    }
     if (c.ground) pic.ground(ours, c.ground);
     for (size_t i = 0; i < way.size(); ++i) {
         const glm::vec2 at = pen(way[i]);
@@ -150,6 +157,7 @@ Result compare(const Case& c) {
         d.x = at.x, d.y = at.y, d.radius = d.full = r, d.strength = c.strength, d.share = 1.0f, d.invert = down[i], d.brush = c.brush;
         pic.dab(d);
     }
+    pic.pickWith(nullptr);
     std::vector<uint32_t> points;
     std::vector<glm::vec3> moves;
     pic.lay(ours, scratch, points, moves);
@@ -182,6 +190,7 @@ Result compare(const Case& c) {
         areaToday += std::abs(glm::dot(today.positions[i] - was.positions[i], n)) > 0.5f * topToday;
         out.touched += today.positions[i] != was.positions[i];
     }
+    out.top = top, out.topToday = topToday;
     out.high = top / topToday, out.wide = area / std::max(areaToday, 1.0f);
     for (const glm::uvec3& t : was.triangles) {
         const auto normal = [&](const Mesh& m) { return glm::cross(m.positions[t.y] - m.positions[t.x], m.positions[t.z] - m.positions[t.x]); };
@@ -258,15 +267,18 @@ TEST(screen_rules_clay_block_and_layer_move_no_point_farther_than_they_reach) {
                 }
 }
 
-// Thin sheets: the plane must not take its place from the far wall too (the wall as thick as today's brush leaves it, the far one as still).
-TEST(screen_rules_clay_block_on_a_thin_sheet_is_the_brush_on_the_mesh) {
-    for (const float sheet : {0.05f, 0.1f, 0.2f})
-        for (const float strength : {0.5f, 1.0f})
-            for (const bool invert : {false, true}) {
+// Thin sheets: the plane must not take its place from the far wall too. Today's brush tears such a sheet itself, so the bar is the sheet's own: the walls
+// stay apart, the ground rises (or sinks) as today's brush makes a thick body do, nothing turns over.
+TEST(screen_rules_clay_block_on_a_thin_sheet_keeps_it_whole) {
+    for (const float strength : {0.5f, 1.0f})
+        for (const bool invert : {false, true}) {
+            const Result thick = compare({.brush = BrushType::ClayBlock, .strength = strength, .invert = invert});
+            for (const float sheet : {0.05f, 0.1f, 0.2f}) {
                 const Result r = compare({.brush = BrushType::ClayBlock, .strength = strength, .invert = invert, .sheet = sheet});
-                CHECK(std::abs(r.high - 1.0f) < 0.08f);
-                CHECK(r.wall >= std::min(r.wallToday, 1.0f) - 0.03f);
-                CHECK(r.back <= r.backToday + 0.001f);
-                CHECK(r.turned <= r.turnedToday + r.touched / 10000);
+                std::printf("    of a thick body's height by today's brush: %.3f\n", double(r.top / thick.topToday));
+                CHECK(std::abs(r.top / thick.topToday - 1.0f) < 0.08f);
+                CHECK(r.wall >= 0.9f);
+                CHECK(r.turned <= r.touched / 10000);
             }
+        }
 }

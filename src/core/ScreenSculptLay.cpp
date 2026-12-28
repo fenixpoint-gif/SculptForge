@@ -1068,7 +1068,7 @@ size_t ScreenSculpt::planeOn(Ground& g, OnMesh& d, bool keep, const glm::vec3* t
             if (glm::length(mixed) > 1e-6) of.normal = mixed;
             // And the plane's place from the facing side by as much: between the two walls, Clay would find the near one hardly below it.
             // Trim too: it cuts one side only, so it shifts nothing for the far wall, but its plane's place from both walls would cut the near one down to between them.
-            if (k.type == BrushType::Clay || k.type == BrushType::Flatten || k.type == BrushType::Trim)
+            if (k.type == BrushType::Clay || k.type == BrushType::ClayBlock || k.type == BrushType::Flatten || k.type == BrushType::Trim)
                 of.center = glm::mix(of.center / of.weight, glm::dvec3(center) + of.facingAt / of.facingWeight, take) * of.weight;
             // A floor under plain Trim: each dab cuts a little under its plane, and with the plane on the near wall alone stroke after stroke would walk through the
             // sheet. The cut stays kTrimFloor of the radius off the far wall (which it never moves). Continuous: no dab flips.
