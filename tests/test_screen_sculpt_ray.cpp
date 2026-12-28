@@ -530,17 +530,17 @@ TEST(mesh_ray_a_brush_that_goes_toward_a_place_says_how_far_off_it_is) {
     struct Toward : ScreenSculpt::Rule {
         float part, off = 0.06f; // of the way a dab; how far each place lies under the point's own
         bool counts = true;      // (left out: what the points have gone)
-        Toward(float p, bool c) { part = p, counts = c, remembers = true; }
+        Toward(float p, bool c, float o) { part = p, counts = c, off = o, remembers = true; }
         bool says() const override { return true; }
         float most(const ScreenSculpt::OnMesh&, float gone) const override { return std::abs(part) * (off + (counts ? gone : 0.0f)); }
         glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
             return (p.from - glm::vec3(0.0f, 0.0f, off) - p.x) * (part * brushFalloff(glm::distance(p.x, d.kernel.center), d.kernel.r));
         }
     };
-    const auto going = [](float part, bool counts) { return [=](ScreenSculpt::OnMesh&) { return std::make_shared<const Toward>(part, counts); }; };
+    const auto going = [](float part, bool counts, float off = 0.06f) { return [=](ScreenSculpt::OnMesh&) { return std::make_shared<const Toward>(part, counts, off); }; };
     const size_t to = cornersOutside(BrushType::Standard, false, 0.0f, going(1.0f, true)), away = cornersOutside(BrushType::Standard, false, 0.0f, going(-0.25f, true)),
-                 far = cornersOutside(BrushType::Standard, false, 0.0f, going(-1.0f, true)),
-                 wrong = cornersOutside(BrushType::Standard, false, 0.0f, going(-1.0f, false));
+                 // (from a hair off, twice as far each dab: many small first moves would pay for the large ones that follow)
+                 far = cornersOutside(BrushType::Standard, false, 0.0f, going(-1.0f, true, 0.001f)), wrong = cornersOutside(BrushType::Standard, false, 0.0f, going(-1.0f, false, 0.001f));
     std::printf("toward a place: %zu corners outside, away from it %zu and %zu, away without what they have gone %zu\n", to, away, far, wrong);
     CHECK(to == 0);
     CHECK(far == 0);
