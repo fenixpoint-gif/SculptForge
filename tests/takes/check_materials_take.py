@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # ui_picture_stroke_materials: one stroke on the picture in each material, played in the app's own loop (the only one that paints there).
-#   check_materials_take.py APP OUT_DIR
+#   check_materials_take.py APP OUT_DIR [shadows]
+# shadows (ui_picture_stroke_shadows): the same with view shadows and ambient occlusion on, on a tier that works them out anew while the pen
+# is down (a runner's own is the floor tier, which holds them as they were at the press): every press must say anew, and the picture must hold.
 # The picture as the pen left it is compared with the mesh's own frame of the same stroke (SF_PICTURE_SHOTS), where the stroke changed the
 # view: the share of the change that is wrong, against the same share under a plain Lit Sphere. Every stroke leaves the same mesh and its undo is exact.
 import glob, os, shutil, struct, subprocess, sys, zlib
@@ -20,6 +22,15 @@ MATERIALS = [
     ("studio_painted", LIT + ["set_material name=studio"] + PAINT),
     ("pbr_painted", LIT + ["viewport_shading mode=pbr roughness=0.45 metallic=0"] + PAINT),
 ]
+
+
+OFF = "view_shadows ao=off shadows=off lit_sphere=false"
+ON = "view_shadows ao=on shadows=on ao_strength=1 shadow_softness=0.3 "
+SHADOWS = len(sys.argv) > 3 and sys.argv[3] == "shadows"
+if SHADOWS:
+    MATERIALS = [("lit", LIT + [OFF]),
+                 ("lit_shadows", LIT + [ON + "lit_sphere=true"]),
+                 ("pbr_shadows", LIT + ["viewport_shading mode=pbr roughness=0.45 metallic=0", ON + "lit_sphere=false"])]
 
 
 def take():
@@ -89,6 +100,8 @@ def main():
         f.write(take())
     env = dict(os.environ, SF_NO_UPDATE_CHECK="1", SF_ISOLATE="1", SF_USER_DATA_DIR=user, SF_SCREEN_FIRST="1", SF_TAKE_TESTS="1", SF_SCREEN_FIRST_VERTICES="1000",
                SF_PICTURE_SOFTWARE="1", SF_PICTURE_SHOTS=os.path.join(root, "shot"))
+    if SHADOWS:
+        env["SF_HW_SIMULATE"] = "standard"
     run = subprocess.run([app, "--benchmark-script", script, "--size", "960x600", "--benchmark-out", os.path.join(root, "take.csv"), "--benchmark-no-video",
                           "--log-dir", root], cwd=root, env=env, capture_output=True, text=True, timeout=700)
     text = run.stdout + run.stderr
@@ -99,6 +112,10 @@ def main():
     by_card = log.count("moved by the card")
     if by_card != len(MATERIALS) or "not this one" in log or "the mesh takes this stroke" in log:
         fails.append(f"{len(MATERIALS)} strokes on the card's picture wanted, {by_card} were:\n" + "\n".join(l for l in log.splitlines() if "picture stroke" in l)[-3000:])
+
+    anew = log.count("press, view shadows worked out anew")
+    if SHADOWS and anew != len(MATERIALS) - 1:  # (the first one has them off)
+        fails.append(f"{len(MATERIALS) - 1} presses with the view shadows worked out anew wanted, {anew} were:\n" + "\n".join(l for l in log.splitlines() if "press," in l))
 
     def read(name):
         path = os.path.join(root, name + ".ply")
