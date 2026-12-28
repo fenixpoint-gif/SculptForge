@@ -57,14 +57,14 @@ struct Around {
 // No point goes farther by this dab.
 float most(const ScreenSculpt::OnMesh& d) {
     const PlaneKernel& k = d.kernel;
-    if (d.rule) return d.reach();
-    const float s = k.s * d.share;
+    if (d.rule && !d.rule->partly) return d.rule->goes >= 0.0f ? d.rule->goes * k.r : d.reach();
+    const float s = k.s * d.share * (d.rule ? std::max(d.rule->reach, 1.0f) : 1.0f); // (a pinch from an alpha's corner goes by that much more)
     switch (k.type) {
     case BrushType::Standard: return s * k.r * 0.06f;
     case BrushType::Crease: return s * k.r * 0.30f;
     case BrushType::Pinch: return s * k.r * 0.20f;
     case BrushType::SharpCrease: return s * k.r * 0.38f;
-    default: return (k.r + glm::length(k.center - k.areaCenter) + 0.05f * k.r) * d.share; // toward a plane: no farther than it is
+    default: return (d.reach() + glm::length(k.center - k.areaCenter) + 0.05f * k.r) * d.share; // toward a plane: no farther than it is
     }
 }
 
@@ -93,9 +93,12 @@ void carry(const ScreenSculpt::OnMesh& d, bool held, bool allKept, glm::vec3& fr
     glm::vec3 mid = 0.5f * (lo + hi), half = 0.5f * (hi - lo);
     const glm::vec3 farthest = glm::max(glm::abs(lo), glm::abs(hi));
     const float spare = 1e-6f * (std::max({farthest.x, farthest.y, farthest.z}) + reach); // (a point's way and the box's are summed in another order)
-    if (d.rule) { // nothing is known of a rule but that it reaches no farther than it reaches
-        lo -= glm::vec3(reach + spare), hi += glm::vec3(reach + spare);
-        if (moves) moves[0] = glm::vec3(-reach), moves[1] = glm::vec3(reach);
+    if (d.rule && !d.rule->partly) { // what the rule says of itself (Rule::goes), or nothing but that it moves no point farther than it reaches
+        const bool said = d.rule->goes >= 0.0f;
+        const float by = said ? d.rule->goes * k.r * 1.0001f : reach;
+        const glm::vec3 wide = (said && d.rule->upright ? glm::abs(k.areaNormal) * by : glm::vec3(by)) + spare;
+        lo -= wide, hi += wide;
+        if (moves) moves[0] = -wide, moves[1] = wide;
         return;
     }
     const glm::vec3 n = k.areaNormal;
@@ -130,6 +133,7 @@ void carry(const ScreenSculpt::OnMesh& d, bool held, bool allKept, glm::vec3& fr
             nearest = glm::length(k.center - glm::clamp(k.center, a, b)), far = glm::length(glm::max(glm::abs(k.center - a), glm::abs(k.center - b)));
         }
     }
+    if (d.rule) none = true, nearest = 0.0f; // (under an alpha's black a point stays, under its white it goes all the way at the rim too: the falloff isn't the brush's)
     const float greatest = std::min(1.0f, brushFalloff(nearest, k.r, k.focal) * 1.001f);
     const float fewest = none ? 0.0f : std::max(0.0f, brushFalloff(far, k.r, k.focal) * 0.999f - 1e-6f);
     glm::vec3 down(0.0f), up(0.0f); // the offset's range so far
@@ -686,6 +690,8 @@ bool MeshRay::cast(const glm::vec3& from, const glm::vec3& way, RayHit& hit, boo
     hit.normal = len > 0.0f ? n / len : -way;
     return true;
 }
+
+size_t MeshRay::looked() const { return s_ ? s_->nodes.size() : 0; }
 
 void MeshRay::ask(std::span<const uint32_t> points, const glm::vec3& centre, float radius) {
     State& s = *s_;

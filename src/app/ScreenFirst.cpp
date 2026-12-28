@@ -13,6 +13,7 @@
 
 #include "core/Image.h"
 #include "core/MemoryGuard.h"
+#include "core/ScreenAlpha.h"
 #include "core/ScreenSculptRayBoxes.h"
 #include "core/ThreadPool.h"
 #include "render/GL.h"
@@ -70,7 +71,8 @@ void App::setPictureStrokes(bool on) {
     status_ = on ? "New engine on" : "New engine off: strokes work as before";
 }
 
-bool App::screenFirstTakes(BrushType b) { return b == BrushType::Standard || b == BrushType::Clay; }
+// (takes(): never one whose rule doesn't say how far it moves a point)
+bool App::screenFirstTakes(BrushType b) { return (b == BrushType::Standard || b == BrushType::Clay) && ScreenSculpt::takes(b); }
 
 // A graphics card in software draws a frame slower than the brush works.
 static bool softwareCard() {
@@ -86,6 +88,12 @@ static bool softwareCard() {
     return software;
 }
 
+// The card moves the picture by the dabs (SF_PICTURE_CARD=0: the processor, pixel by pixel, as before).
+static bool cardMoves() {
+    static const bool card = [] { const char* s = std::getenv("SF_PICTURE_CARD"); return !s || *s != '0'; }();
+    return card;
+}
+
 // The shown model is one for strokes on the picture, whatever stands in the way of the next one (symmetry, a brush): their programs are made at rest.
 bool App::screenFirstAhead() const {
     return screenFirstOn() && doc_.mesh.vertexCount() >= heavyFrom() && !doc_.mesh.micro && !softwareCard() && !renderer_.pictureFailed();
@@ -99,7 +107,7 @@ const char* App::screenFirstRefusal(bool anyBrush) {
         if (!strokeSculpt_ || strokePaint_ || strokeMask_ || strokeFaceGroup_) return "painting and masking";
         if (strokeRecipe() || !screenFirstTakes(strokeBrush_)) return "this brush";
         if (strokeType_ != StrokeType::Dots && strokeType_ != StrokeType::LazyMouse) return "this stroke type";
-        if (!doc_.brushAlpha.empty() || (alphaPool_ && !alphaPool_->empty()) || rollStroke_ || doc_.stencil.active()) return "an alpha or a stencil";
+        if (screenFirstShaped() && !ScreenAlpha::takes(strokeBrush_)) return "an alpha or a stencil";
         if (!accumulate_ || autoMask_.any() || uiPrefs_.connectedOnly || uiPrefs_.viewFalloff || uiPrefs_.contactFacing || uiPrefs_.visibleOnly) return "a brush option";
     }
     if (Sculptor::copies(symmetry_).size() != 1) return "symmetry";
@@ -197,8 +205,7 @@ bool App::screenFirstReady(bool last) {
     const Uint64 t0 = SDL_GetTicksNS();
     ScreenSculpt::View v;
     const bool fresh = !doc_.mesh.topologyDirty && doc_.mesh.dirtyBegin >= doc_.mesh.dirtyEnd && !perf_.proxyNow;
-    // The card moves the picture by the dabs (SF_PICTURE_CARD=0: the processor, pixel by pixel, as before).
-    static const bool card = [] { const char* s = std::getenv("SF_PICTURE_CARD"); return !s || *s != '0'; }();
+    const bool card = cardMoves() && !screenFirstShaped(); // (its shaders have no formula for a stamp: the processor moves that stroke's picture)
     if (fresh && screenFirstHold(v, card)) {
         const double read = msSince(t0);
         const size_t given = renderer_.pictureAheadGiven(), on = std::exchange(picture_->ahead, 0);
@@ -235,7 +242,8 @@ bool App::screenFirstReady(bool last) {
     screenFirst_ = ScreenFirst::Off;
     picture_.reset();
     pictureWhy_ = renderer_.pictureFailed() ? "this graphics card" : "the view was not ready";
-    asyncStroke_ = asyncStrokeAllowed(); // (on the solver thread, as beginStroke would have had it: no recipe and no alpha here)
+    asyncStroke_ = asyncStrokeAllowed(); // (on the solver thread, as beginStroke would have had it: no recipe here)
+    if (asyncStroke_) screenFirstTakeAlpha();
     return true;
 }
 
@@ -504,9 +512,11 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     d.invert = st.invert;
     d.share = glm::distance(glm::vec2(x, y), lastDabScreen_) / dabSpacingPx(st.radiusPx, 0.15f); // (ScreenSculpt::pen: the way since the last call; at the press whatever)
     lastDabScreen_ = glm::vec2(x, y);
+    const bool shaped = pictureTile_ || screenFirstShaped(); // (Roll's last tile comes when the stroke has ended)
+    if (shaped) screenFirstStamp(d, glm::vec2(x, y), pressure, 0.0f);
     const Uint64 t0 = SDL_GetTicksNS();
     if (pictureAhead_ && picture_->pick) picture_->pick->ahead(pictureAhead_->seen(picture_.get()));
-    const bool hit = picture_->pic.pen(d);
+    const bool hit = shaped ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
     screenFirstAheadNext();
     if (pictureAhead_ && picture_->laidAhead != PictureStroke::Ahead::Again) {
         const PictureStroke* p = picture_.get();
@@ -621,6 +631,7 @@ void App::screenFirstWaiting() {
 }
 
 bool App::screenFirstRelease() {
+    rollLastTile();
     SF_SPAN("picture: release");
     drainStrokeDabs(0.0);
     if (screenFirst_ != ScreenFirst::Painting) return false;
@@ -1204,7 +1215,7 @@ bool App::screenFirstPressNow(float x, float y, Uint8 button) {
     const CanvasRect c = canvasRect();
     const PictureStroke& before = rest ? *pictureRest_ : *pictureStrokes_.back();
     // What beginStroke sets for a stroke that can be one of these, without the mesh.
-    const auto setBrush = [&] {
+    const auto setBrush = [&]() -> const char* {
         syncBrushSettings(); // (a brush picked since the last frame: with its own size)
         strokeBrush_ = activeBrush();
         strokeSlot_ = heldSlot();
@@ -1213,7 +1224,11 @@ bool App::screenFirstPressNow(float x, float y, Uint8 button) {
         strokeSculpt_ = !(strokePaint_ && paintMode_);
         rollStroke_ = alphaOptions_.roll;
         strokeInvert_ = invertToggle_ != alt;
-        return screenFirstRefusal();
+        if (const char* why = screenFirstRefusal()) return why;
+        // A picture is moved by the card or by the processor, all its strokes alike, and a stamp only by the processor (screenFirstReady).
+        if (screenFirstShaped() && (pictureByCard_ || !stands)) return "an alpha needs a picture of its own";
+        if (rest && !screenFirstShaped() && !pictureByCard_ && cardMoves()) return "the last picture was an alpha's";
+        return nullptr;
     };
     // Strokes waiting: each keeps its picture, up to six values a pixel; no more than half a gigabyte of them.
     const size_t most = std::clamp<size_t>((size_t(512) << 20) / std::max<size_t>(before.pic.pixels() * 24, 1), 2, 12);

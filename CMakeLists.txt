@@ -165,6 +165,7 @@ add_library(sculptforge_core STATIC
   src/core/StrokeSynth.cpp
   src/core/ModifierBrush.cpp
   src/core/SculptBatch.cpp
+  src/core/ScreenAlpha.cpp
   src/core/ScreenSculpt.cpp
   src/core/ScreenSculptAgain.cpp
   src/core/ScreenSculptAhead.cpp
@@ -946,6 +947,7 @@ if(SCULPTFORGE_BUILD_APP)
     src/app/RadialMenu.cpp
     src/app/StrokePopup.cpp
     src/app/ScreenFirst.cpp
+    src/app/ScreenFirstAlpha.cpp
     src/app/ScreenFirstParts.cpp
     src/render/GL.cpp
     src/render/ScreenStroke.cpp
@@ -3724,6 +3726,10 @@ if(SCULPTFORGE_BUILD_TESTS)
       add_test(NAME bench_take_refuses_files COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_take_refuses.py
                                                      $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/take-refuses)
       set_tests_properties(bench_take_refuses_files PROPERTIES LABELS ui TIMEOUT 240 RUN_SERIAL TRUE)
+      # Strokes on the picture with an alpha, the Stencil and Roll, against the same strokes with the brush on the mesh.
+      add_test(NAME ui_picture_stroke_stamps COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_stamp_take.py
+                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_BINARY_DIR}/stamp-take)
+      set_tests_properties(ui_picture_stroke_stamps PROPERTIES LABELS ui TIMEOUT 900 RUN_SERIAL TRUE)
       # Strokes on the picture in the unlit view, a split view and at another view resolution (only the app's own loop paints there).
       add_test(NAME ui_picture_stroke_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes/check_views_take.py
                                                     $<TARGET_FILE:sculptforge> ${CMAKE_CURRENT_SOURCE_DIR}/tests/takes

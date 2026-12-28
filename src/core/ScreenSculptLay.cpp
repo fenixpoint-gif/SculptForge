@@ -43,7 +43,7 @@ const ScreenSculpt::Rule* ScreenSculpt::ruleOf(BrushType brush) {
 bool ScreenSculpt::takes(BrushType brush) {
     switch (brush) {
     case BrushType::Standard: case BrushType::Clay: case BrushType::Flatten: case BrushType::Trim: case BrushType::Crease: case BrushType::Pinch: case BrushType::SharpCrease: return true;
-    default: return ruleOf(brush) != nullptr;
+    default: return ruleOf(brush) != nullptr && ruleOf(brush)->says();
     }
 }
 
@@ -54,6 +54,18 @@ constexpr double kTrimFloor = 0.025; // (of the radius: what a plain Trim leaves
 static bool sheetShifts(const PlaneKernel& k) { return k.type == BrushType::Clay || k.type == BrushType::Flatten || (k.type == BrushType::Trim && k.sign < 0.0f); }
 
 float ScreenSculpt::OnMesh::reach() const { return rule ? kernel.r * rule->reach : kernel.r; }
+
+glm::vec3 ScreenSculpt::OnMesh::heightAt(const Point& p) const {
+    glm::vec3 at = p.x;
+    // Which points count as the far side, by which way they face. The rim's side points (at right angles) go with the wall that moves away from them: raising, a
+    // hard switch at right angles; carving, they are the far side's already, with a ramp from .3 down to 0. Measured at a .1 r sheet's edge, after the figures.
+    if (farBehind > 0.0f && sheetShifts(kernel)) {
+        const float d = glm::dot(p.normal, kernel.areaNormal);
+        const float t = kernel.sign < 0.0f ? std::clamp((0.3f - d) / 0.3f, 0.0f, 1.0f) : d < 0.0f ? 1.0f : 0.0f;
+        at += kernel.areaNormal * (farBehind * t * t * (3.0f - 2.0f * t));
+    }
+    return at;
+}
 
 bool ScreenSculpt::OnMesh::offset(const Point& p, glm::vec3& by) const {
     if (!(p.weight > 0.0f)) return false;
@@ -73,15 +85,7 @@ bool ScreenSculpt::OnMesh::offset(const Point& p, glm::vec3& by) const {
     }
     float away = std::sqrt(far);
     if (const float t = kernel.byStart(p.from); t > 0.0f) away = glm::length(o + (p.from - p.x) * t);
-    glm::vec3 at = p.x; // (where its height is taken; its distance from the dab is the point's own)
-    // Which points count as the far side, by which way they face. The rim's side points (at right angles) go with the wall that moves away from them: raising, a
-    // hard switch at right angles; carving, they are the far side's already, with a ramp from .3 down to 0. Measured at a .1 r sheet's edge, after the figures.
-    if (farBehind > 0.0f && sheetShifts(kernel)) {
-        const float d = glm::dot(p.normal, kernel.areaNormal);
-        const float t = kernel.sign < 0.0f ? std::clamp((0.3f - d) / 0.3f, 0.0f, 1.0f) : d < 0.0f ? 1.0f : 0.0f;
-        at += kernel.areaNormal * (farBehind * t * t * (3.0f - 2.0f * t));
-    }
-    by = away < kernel.r ? kernel.offsetWith(at, brushFalloff(away, kernel.r, kernel.focal)) * (share * p.weight) : glm::vec3(0.0f);
+    by = away < kernel.r ? kernel.offsetWith(heightAt(p), brushFalloff(away, kernel.r, kernel.focal)) * (share * p.weight) : glm::vec3(0.0f);
     return true;
 }
 

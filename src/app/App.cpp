@@ -4054,7 +4054,7 @@ void App::strokeTo(float x, float y) {
     const bool rolling = rollStroke_ && rollTiler_.active();
     float spacing = rolling ? rollTilePx(radiusPx_) : dabSpacingPx(radiusPx_, recipe ? recipe->spacing : 0.15f); // (tiny brushes: closer)
     const float p0 = lastStrokePressure_, p1 = strokePressure();
-    if (screenFirst_ == ScreenFirst::Waiting) { // (the picture or the mesh, and their steps differ: cut in drainStrokeDabs)
+    if (screenFirst_ == ScreenFirst::Waiting && !rolling) { // (the picture or the mesh, and their steps differ: cut in drainStrokeDabs; Roll's tiles don't)
         waitingSamples_.push_back({x, y, p0, p1, spacing, interactiveStrokes_ && !straight_.active, dabQueue_.keeping()});
         lastX_ = x;
         lastY_ = y;
@@ -4108,7 +4108,8 @@ void App::notePressDab() {
     pressAt_ = 0, pictureWaited_ = nullptr;
 }
 
-float App::pictureSpacing(float whole) const { return std::max(whole * 0.2f, 1.0f); }
+// (A stamp is laid whole, where the brush on the mesh lays it.)
+float App::pictureSpacing(float whole) const { return screenFirstShaped() ? whole : std::max(whole * 0.2f, 1.0f); }
 
 void App::cutWaitingSamples() {
     strokeScratch_.clear();
@@ -4232,6 +4233,7 @@ void App::dabAt(float x, float y, float pressure, bool stamp, bool roll, float r
     std::vector<uint8_t>* hitProbe = dabView_ ? dabView_->hitProbe : strokeProbe_ ? strokeHitProbe_ : nullptr;
     if (hitProbe) hitProbe->push_back(1); // (0 below when the dab finds no surface)
     if (screenFirst_ == ScreenFirst::Painting) {
+        pictureTile_ = roll, pictureTileAngle_ = rollAngle;
         if (!screenFirstDab(x, y, pressure) && hitProbe) hitProbe->back() = 0;
         return;
     }
@@ -4406,12 +4408,7 @@ void App::flushGrab() {
 
 void App::endStroke() {
     flushGrab(); // (Move: the last samples' move)
-    if (rollTiler_.active()) { // Roll: the last tile, when half a tile or more is left (or the only one: a click)
-        rollScratch_.clear();
-        rollTiler_.end(lastX_, lastY_, lastStrokePressure_, rollTilePx(radiusPx_), rollScratch_);
-        for (const PathDab& d : rollScratch_) queueDab(d);
-        rollScratch_.clear();
-    }
+    rollLastTile();
     rollStroke_ = false;
     if (screenFirst_ != ScreenFirst::Off || !pictureStrokes_.empty())
         if (screenFirstFlush()) return; // (strokes on the picture: all on the mesh, each its undo step)

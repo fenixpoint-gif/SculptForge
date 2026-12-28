@@ -238,6 +238,7 @@ public:
         };
         // Both sides' moves as one sum from the same place, so a point and its image get the same bits and one on the plane stays on it.
         bool offset(const Point& p, const Image* image, glm::vec3& by) const;
+        glm::vec3 heightAt(const Point& p) const; // where p's height over the plane is taken: its own place, or on a thin sheet's far wall that much further forward (its distance from the dab is always its own)
         bool offset(const Point& p, glm::vec3& by) const; // its move of p, its share and p's weight taken. False: outside the dab, or p is held
         // Before a dab moves a point: Point::from, set if the dab (or its image's) finds it far below its plane and it keeps no place yet. take() and carry()
         // do it; whoever keeps points between dabs keeps `from` with them.
@@ -258,6 +259,12 @@ public:
         float reach = 1.0f;   // how far it goes, of the radius
         bool normals = false; // it reads Point::normal: kept up from dab to dab (three times the work), else not
         bool remembers = false; // it keeps Point::note
+        // How far a dab moves a point. One of the two MUST be said: the pen's ray goes by it, and without it walks through all of the model under the brush at every
+        // dab (a second and more at 28 million triangles). takes() leaves out a brush that says neither; tests/test_screen_sculpt_ray.cpp holds each to its word.
+        bool partly = false;  // it is PlaneKernel::offsetWith by a share of its own, 0 to 1 (an alpha, the Stencil): no farther than by the brush itself
+        float goes = -1.0f;   // the most any point goes by one dab of full strength, in radii; below 0: not said
+        bool upright = false; // ... and only along the plane's normal, up or down
+        bool says() const { return partly || goes >= 0.0f; }
         bool weighs = false;  // it takes Point::weight itself (one that goes up to a height: a held share of each step would still get there)
         virtual ~Rule() = default;
         // As OnMesh::offset, for a point within reach; the kernel has the plane, the stroke's direction, strength and sign.
