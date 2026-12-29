@@ -549,13 +549,12 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     d.invert = st.invert;
     d.share = glm::distance(glm::vec2(x, y), lastDabScreen_) / dabSpacingPx(st.radiusPx, 0.15f); // (ScreenSculpt::pen: the way since the last call; at the press whatever)
     lastDabScreen_ = glm::vec2(x, y);
-    // (By its first dab for the whole stroke: another alpha picked after the lift is not for the dabs still waiting. A tile: Roll's last comes when the stroke has ended.)
-    if (picture_->pic.dabs() == 0) pictureShaped_ = pictureTile_ || screenFirstShaped();
-    if (pictureShaped_) screenFirstStamp(d, st, glm::vec2(x, y), pressure, 0.0f);
+    const bool shaped = pictureTile_ || screenFirstShaped(); // (Roll's last tile comes when the stroke has ended)
+    if (shaped) screenFirstStamp(d, glm::vec2(x, y), pressure, 0.0f);
     const Uint64 t0 = SDL_GetTicksNS();
     if (pictureAhead_ && picture_->pick) picture_->pick->ahead(pictureAhead_->seen(picture_.get()));
     if (testPictureDabMs_ > 0) SDL_Delay(uint32_t(testPictureDabMs_));
-    const bool hit = pictureShaped_ ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
+    const bool hit = shaped ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
     screenFirstAheadNext();
     if (pictureAhead_ && picture_->laidAhead != PictureStroke::Ahead::Again) {
         const PictureStroke* p = picture_.get();
