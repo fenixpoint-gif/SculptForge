@@ -275,6 +275,8 @@ public:
         virtual float most(const OnMesh& d, [[maybe_unused]] float gone) const { return goes * d.kernel.r; }
         // ... and, where it is so, the farthest any point can ever be from where the STROKE found it, as long as every dab of the stroke says so (below 0: not said).
         // The pen's ray then widens its boxes no farther than that, however many dabs come.
+        // ONLY while one ray carries one stroke (the boxes are where the STROKE found the points; today each PicturePick is made for one). A ray given a second stroke
+        // would let two strokes go twice as far, and the cut would be wrong without a sign.
         virtual float inAll([[maybe_unused]] const OnMesh& d) const { return -1.0f; }
         bool weighs = false;  // it takes Point::weight itself (one that goes up to a height: a held share of each step would still get there)
         virtual ~Rule() = default;

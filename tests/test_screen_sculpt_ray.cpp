@@ -535,6 +535,7 @@ struct Unbounded : ScreenSculpt::Rule { // Layer's own rule that says nothing of
 };
 struct Dabbing {
     bool mirrored, alt, waves, onPlane;
+    bool rising = false; // weak for 150 dabs, then full: the bound grows after boxes were cut
 };
 size_t layered(const ScreenSculpt::Rule& rule, const Dabbing& how, std::vector<float>& hits) {
     static const Mesh start = makeTorus(192, 2.0f);
@@ -553,7 +554,7 @@ size_t layered(const ScreenSculpt::Rule& rule, const Dabbing& how, std::vector<f
         const size_t v = how.onPlane ? middle : size_t(k % 40) * 31;
         DabParams p;
         p.center = start.positions[v], p.viewDir = -start.normals[v], p.radius = k % 3 ? 0.2f : 0.45f;
-        p.strength = how.waves ? 0.15f + 0.85f * std::abs(std::sin(float(k) * 0.37f)) : 1.0f, p.invert = how.alt && k >= 100;
+        p.strength = how.rising ? (k < 150 ? 0.2f : 1.0f) : how.waves ? 0.15f + 0.85f * std::abs(std::sin(float(k) * 0.37f)) : 1.0f, p.invert = how.alt && k >= 100;
         p.strokeDelta = glm::vec3(0.0f, 0.0f, 1.0f);
         ScreenSculpt::OnMesh d;
         d.kernel = PlaneKernel::forDab(BrushType::Layer, p, start.normals[v], start.positions[v]);
@@ -587,6 +588,10 @@ TEST(mesh_ray_layers_bound_of_the_whole_stroke_holds_every_corner_and_changes_no
                     CHECK(out == 0);
                     CHECK(differ == 0);
                 }
+    std::vector<float> cut, whole;
+    CHECK(layered(layer, {false, false, false, false, true}, cut) == 0);
+    layered(unbounded, {false, false, false, false, true}, whole);
+    CHECK(cut == whole);
 }
 
 // A brush that takes each point toward a place of its own, or away from it, has no bound in radii: it says how far off those places are, and what a point has gone adds to it.
