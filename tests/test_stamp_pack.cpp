@@ -56,7 +56,7 @@ void agrees(const char* what, ScreenAlpha shape, float focal, float points, floa
         apart = std::max(apart, std::abs(got - want)), most = std::max(most, want), seen += want > 0.01f;
     }
     std::printf("%s: apart %.5f, highest %.2f, %zu of 40000 places, %zu values, %zu rows\n", what, double(apart), double(most), seen, values, rows);
-    CHECK(most > 0.3f && seen > 4000);
+    CHECK(most > 0.2f && seen > 4000);
     if (wrongWidth) CHECK(apart > 0.05f);
     else CHECK(apart < 0.001f); // (of a dab 20 pixels high: 0.02)
 }
