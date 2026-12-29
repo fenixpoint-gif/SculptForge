@@ -50,7 +50,7 @@ App::StrokeSolver::StrokeSolver(App& a) : app(a) { thread_ = std::thread([this] 
 App::StrokeSolver::~StrokeSolver() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        quit_ = true;
+        quit_ = true, grabHeld = false;
     }
     wake_.notify_all();
     if (thread_.joinable()) thread_.join();
@@ -84,6 +84,7 @@ void App::StrokeSolver::start() {
 void App::StrokeSolver::wait() {
     // The main thread waits here for the stroke thread (it must: the mesh is the stroke's until it is done). A
     // wait of seconds is a frozen window (phoenix, Discord 11-05): say so in the log. (`batch` is only read there.)
+    grabHeld = false;
     std::unique_lock<std::mutex> lock(mutex_);
     const auto start = std::chrono::steady_clock::now();
     while (!idle_.wait_for(lock, std::chrono::seconds(2), [this] { return !busy_.load(std::memory_order_acquire); }))
@@ -136,7 +137,7 @@ void App::StrokeSolver::loop() {
         }
         app.dabView_ = nullptr;
         const auto hold = [&](int most) { // (tests; not for a stroke Undo took back)
-            for (int ms = 0; ms < most && !(picture && picture->turn.load() == App::PictureStroke::Dropped); ms += 5) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            for (int ms = 0; (ms < most || grabHeld) && !(picture && picture->turn.load() == App::PictureStroke::Dropped); ms += 5) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         };
         if (finalize) hold(grabWaitMs);
         const bool painted = finalize && picture;
@@ -282,9 +283,14 @@ bool App::asyncStrokeAllowed() const {
            strokeType_ != StrokeType::DragRect && strokeType_ != StrokeType::DragDot;
 }
 
+void App::layGo() {
+    if (solver_) solver_->grabHeld = false;
+}
+
 bool App::solverBusy() const { return solver_ && solver_->busy(); }
 
-bool App::strokeDraining() const { return asyncStroke_ && strokeFinishing_ && drag_ != Drag::Stroke; }
+// (pictureLiftWaits_: the pen is up and the stroke is still catching up on the picture only, nothing of it on the mesh yet)
+bool App::strokeDraining() const { return pictureLiftWaits_ || (asyncStroke_ && strokeFinishing_ && drag_ != Drag::Stroke); }
 
 void App::runDrainQueue() {
     std::vector<std::pair<std::string, Args>> queued;
@@ -322,6 +328,7 @@ bool App::settleStrokes() {
     // A held press replays as a stroke of its own, which can hold the next press again: until nothing is left.
     // (Draining is asked beside the active stroke: were it ever true alone, a replayed press would be held again each round.)
     while (doc_.sculptor.strokeActive() || strokesWaiting()) {
+        if (pictureLiftWaits_) drainStrokeDabs(0.0); // (no frame comes to place them while this waits)
         if (asyncStroke_ && solver_ && !solver_->waitFor(solverStuck_ ? 0.1 : limit)) { // (before endStroke touches anything: the stroke goes on)
             solverStuck_ = true; // (Quit after that doesn't wait a minute once more)
             return stuck();
@@ -574,6 +581,7 @@ void App::startStrokeEndWork() {
     s.grabDelta = liveMove_.delta;
     const char* wait = std::getenv("SF_MOVE_LAY_MS");
     s.grabWaitMs = wait && *wait ? std::max(0, std::atoi(wait)) : 0;
+    s.grabHeld = wait && std::string_view(wait) == "held";
     s.catchUp = false;
     s.view.camera = partCamera();
     s.view.canvas = canvasRect();

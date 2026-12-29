@@ -5,18 +5,15 @@
 #include "core/RayTriangle.h"
 #include "core/Sculpt.h"
 #include "core/ScreenSculptLeans.h"
+#include "core/ScreenSculptMet.h"
 #include "core/ThreadPool.h"
 
-#include <new>
-#include <thread>
-#include <mutex>
 #include <atomic>
 #include <cstddef>
 #include <cstdlib>
 #include <algorithm>
 #include <functional>
 #include <memory>
-#include <array>
 #include <limits>
 #include <unordered_map>
 #include <vector>
@@ -225,47 +222,6 @@ void carry(const ScreenSculpt::OnMesh& d, float go, bool held, bool allKept, glm
     half += glm::vec3(spare);
     lo = mid - half, hi = mid + half;
 }
-// What is known of the points met so far: four bytes for each of the mesh's, room for the thing itself only for those. (Points met far apart: in pages of
-// neighbours each brings its whole page, on a big model all of it.)
-template <class T> class Met {
-public:
-    void begin(size_t points) {
-        using Slot = std::atomic<uint32_t>;
-        static_assert(sizeof(Slot) == sizeof(uint32_t) && Slot::is_always_lock_free);
-        slot_.reset(static_cast<Slot*>(std::calloc(std::max<size_t>(points, 1), sizeof(Slot)))); // (0 is free; the system gives the room out as it is touched)
-        if (!slot_) throw std::bad_alloc();
-        chunks_.clear(), chunks_.resize(points / kChunk + 1), count_ = 0, points_ = points;
-    }
-    // Any number of threads, any points: whoever meets one first makes it, `make`(T&), and the others wait for that.
-    template <class Make> T& once(uint32_t v, Make&& make) {
-        std::atomic<uint32_t>& slot = slot_.get()[v];
-        uint32_t at = slot.load(std::memory_order_acquire);
-        if (at == 0 && slot.compare_exchange_strong(at, kBusy, std::memory_order_acquire)) {
-            {
-                const std::lock_guard<std::mutex> lock(growing_);
-                at = ++count_;
-                if (auto& chunk = chunks_[(at - 1) / kChunk]; !chunk) chunk = std::make_unique<std::array<T, kChunk>>();
-            }
-            T& it = (*chunks_[(at - 1) / kChunk])[(at - 1) % kChunk];
-            make(it);
-            slot.store(at, std::memory_order_release);
-            return it;
-        }
-        for (; at == kBusy; at = slot.load(std::memory_order_acquire)) std::this_thread::yield();
-        return (*chunks_[(at - 1) / kChunk])[(at - 1) % kChunk];
-    }
-    T& at(uint32_t v) { return once(v, [](T&) {}); }
-    size_t bytes() const { return points_ * sizeof(uint32_t) + (count_ + kChunk - 1) / kChunk * kChunk * sizeof(T); } // at most
-
-private:
-    static constexpr size_t kChunk = 4096;
-    static constexpr uint32_t kBusy = ~0u;
-    std::unique_ptr<std::atomic<uint32_t>, decltype(&std::free)> slot_{nullptr, &std::free};
-    std::vector<std::unique_ptr<std::array<T, kChunk>>> chunks_;
-    std::mutex growing_;
-    uint32_t count_ = 0;
-    size_t points_ = 0;
-};
 
 } // namespace
 
@@ -312,6 +268,7 @@ struct MeshRay::State {
     Met<Ground> ground;
     std::atomic<size_t> pieces{0}; // bytes of what they hold beside themselves
     std::vector<uint32_t> stack;
+    std::vector<uint64_t> listed; // within(): the points it has met
     std::vector<uint32_t> entered, joined; // cast()'s: leaves whose corners are still to be brought up, nodes to take from their children then
     std::vector<std::pair<uint32_t, Corner*>> due;
     std::vector<Ball> balls; // one per full block
@@ -761,10 +718,12 @@ const MeshRay::At& MeshRay::at(uint32_t v) {
     return g.at;
 }
 
-float MeshRay::moved(const glm::vec3& centre, float radius) const {
+size_t MeshRay::dabsLaid() const { return s_ ? s_->dabs.size() : 0; }
+
+float MeshRay::moved(const glm::vec3& centre, float radius, size_t since) const {
     float pad = 0.0f;
     if (!s_) return pad;
-    for (size_t k = s_->dabs.size(); k-- > 0;) {
+    for (size_t k = s_->dabs.size(); k-- > since;) {
         const ScreenSculpt::OnMesh* const d = &s_->dabs[k];
         const float go = s_->goes[k], reach = d->reach() + radius + pad + 2.0f * go;
         const auto near = [&](const glm::vec3& at) {
@@ -775,6 +734,54 @@ float MeshRay::moved(const glm::vec3& centre, float radius) const {
         if (s_->copy && !d->alone && near(s_->copy->point(d->kernel.center))) pad += go;
     }
     return pad;
+}
+
+void MeshRay::within(const glm::vec3& centre, float radius, const std::function<bool(uint32_t)>& keep, std::vector<uint32_t>& points) {
+    points.clear();
+    if (!s_ || s_->tree->nodeCount() == 0) return;
+    State& s = *s_;
+    const Mesh& mesh = *s.start;
+    s.listed.resize((mesh.vertexCount() + 63) / 64, 0); // (a bit for every point listed or turned down, all clear again at the end)
+    size_t low = s.listed.size(), high = 0;
+    const auto one = [&](uint32_t v) {
+        const size_t w = v / 64;
+        const uint64_t bit = uint64_t(1) << (v % 64);
+        if (s.listed[w] & bit) return;
+        s.listed[w] |= bit, low = std::min(low, w), high = std::max(high, w + 1);
+        if (keep(v)) points.push_back(v);
+    };
+    // (With the tree's owner list each point is met once, in its own leaf; else at every corner of every triangle.)
+    const bool owned = s.tree->ownsFor(mesh);
+    std::vector<uint32_t> met; // (owned: the nodes whose own points are looked at, on the threads, after the walk)
+    s.stack.assign(1, 0);
+    while (!s.stack.empty()) {
+        const uint32_t n = s.stack.back();
+        s.stack.pop_back();
+        const Around& c = s.box(n);
+        if (!meets(centre, radius, c.lo, c.hi)) continue;
+        if (!c.bunch && s.tree->isInner(n)) {
+            s.stack.push_back(s.tree->leftChild(n)), s.stack.push_back(s.tree->leftChild(n) + 1);
+            continue;
+        }
+        if (owned) {
+            met.push_back(n);
+            continue;
+        }
+        trianglesUnder(*s.tree, n, [&](uint32_t id) {
+            if (id >= mesh.triangles.size()) return;
+            const auto& t = mesh.triangles[id];
+            one(t.x), one(t.y), one(t.z);
+        });
+    }
+    constexpr size_t kNodes = 64;
+    std::vector<std::vector<uint32_t>> parts((met.size() + kNodes - 1) / kNodes);
+    poolFor(met.size(), [&](size_t b, size_t e) {
+        for (size_t i = b; i < e; ++i)
+            for (const uint32_t v : s.tree->ownedUnder(met[i]))
+                if (keep(v)) parts[b / kNodes].push_back(v);
+    }, kNodes);
+    for (const auto& p : parts) points.insert(points.end(), p.begin(), p.end());
+    if (low < high) std::fill(s.listed.begin() + ptrdiff_t(low), s.listed.begin() + ptrdiff_t(high), 0);
 }
 
 size_t MeshRay::outside() {

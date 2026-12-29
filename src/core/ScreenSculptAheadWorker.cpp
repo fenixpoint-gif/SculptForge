@@ -51,6 +51,11 @@ size_t LayAheadWorker::asked(const void* held) const {
     return job_ && job_->s.held.get() == held ? job_->asked.size() : 0;
 }
 
+size_t LayAheadWorker::doneAgain() const {
+    std::lock_guard lock(mutex_);
+    return job_ && job_->stands ? job_->done : 0;
+}
+
 void LayAheadWorker::ask(const void* held, const std::vector<ScreenSculpt::Dab>& more) {
     if (more.empty()) return;
     std::lock_guard lock(mutex_);
@@ -75,6 +80,11 @@ void LayAheadWorker::leave() {
     gone_.push_back(std::move(job_));
     job_.reset();
     work_.notify_all();
+}
+
+void LayAheadWorker::stop(const void* held) {
+    std::lock_guard lock(mutex_);
+    if (job_ && job_->s.held.get() == held) job_->stop = true;
 }
 
 void LayAheadWorker::drop(const void* held) {
@@ -137,6 +147,7 @@ void LayAheadWorker::loop(int threads) {
         std::vector<ScreenSculpt::OnMesh> found;
         bool stands = job->stands;
         const auto halt = [&job] { return job->stop.load(std::memory_order_relaxed); };
+        const auto unread = [&job] { return job->hurry.load(std::memory_order_relaxed); }; // (the pen has lifted: no ray asks for the boxes any more)
         try {
             if (!begins && !asked.empty()) {
                 if (!job->to) job->to = std::make_unique<ScreenSculpt>(), stands = job->s.anew(*job->to, asked) && job->to->stand();
@@ -149,9 +160,9 @@ void LayAheadWorker::loop(int threads) {
                 again = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             }
             if (begins) job->store.begin(*job->s.mesh, job->s.scratch, job->s.image, job->s.shows, job->s.beside);
-            else if (stands || !job->s.anew) job->store.add(dabs, halt, more);
+            else if (stands || !job->s.anew) job->store.add(dabs, halt, more, unread);
         } catch (const std::bad_alloc&) {
-            over = true;
+            over = true, stands = false; // (`to` may have half a dab: all of it is done again at the lay)
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         const size_t bytes = job->store.bytes();
