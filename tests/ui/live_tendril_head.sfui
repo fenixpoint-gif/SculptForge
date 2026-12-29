@@ -1,4 +1,5 @@
 # Elastic Tendril with a big brush on the head: the card draws the drag, the lift lays it. Looked at: no quad stands out dark after the lift.
+window_size 1600 960
 run ui_look look=classic layout=classic
 run new_sphere subdivisions=6
 camera 0 0
