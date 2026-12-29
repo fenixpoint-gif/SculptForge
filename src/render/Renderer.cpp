@@ -112,12 +112,12 @@ void elasticMove(inout vec3 x, inout vec3 n) {
         float r2 = dot(r, r);
         if (r2 >= cut * cut) continue;
         if (kind == 3) { // (a Pull: ElasticPath.cpp, line for line)
-            float d = sqrt(r2), tp = max(1.0 - d / cut, 1e-4), e = eps.x != 0.0 ? exp2(2.0 * clamp(eps.x, -1.0, 1.0)) : 1.0;
+            float d = sqrt(r2), tp = clamp(1.0 - d / cut, 0.0, 1.0), e = eps.x != 0.0 ? exp2(2.0 * clamp(eps.x, -1.0, 1.0)) : 1.0;
             float s = pow(tp, e), f = s * s * (3.0 - 2.0 * s), run = length(pull.xyz);
             vec3 dir = run > 1e-12 ? pull.xyz / run : vec3(0.0), side = at.xyz - x;
             side -= dir * dot(side, dir);
             vec3 go = pull.xyz * f + side * (at.w * f);
-            vec3 slopeF = d > 1e-12 ? r * (-6.0 * s * (1.0 - s) * e * s / (tp * cut * d)) : vec3(0.0);
+            vec3 slopeF = d > 1e-12 ? r * (-6.0 * s * (1.0 - s) * e * s / (max(tp, 1e-4) * cut * d)) : vec3(0.0);
             mat3 P = outerProduct(pull.xyz + side * at.w, slopeF) - (mat3(1.0) - outerProduct(dir, dir)) * (at.w * f / pull.w);
             x += go * share;
             F += (P * F) * (share * pull.w) + outerProduct(go, slope);

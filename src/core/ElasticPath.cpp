@@ -133,14 +133,15 @@ void elasticStep(const KelvinletKernel& k, float cut, const glm::vec3& axis, con
     const float r2 = glm::dot(r, r);
     if (r2 >= cut * cut) return;
     if (k.kind == KelvinletKind::Pull) { // (brushFalloff and Sculptor's Tendril case; r is in the press's brush, the move in the world)
-        const float dist = std::sqrt(r2), t = std::max(1.0f - dist / cut, 1e-4f), e = k.eps[0] != 0.0f ? std::exp2(2.0f * std::clamp(k.eps[0], -1.0f, 1.0f)) : 1.0f;
+        const float dist = std::sqrt(r2), t = std::clamp(1.0f - dist / cut, 0.0f, 1.0f), e = k.eps[0] != 0.0f ? std::exp2(2.0f * std::clamp(k.eps[0], -1.0f, 1.0f)) : 1.0f;
         const float s = std::pow(t, e), f = s * s * (3.0f - 2.0f * s);
         const float len = glm::length(piece.delta);
         const glm::vec3 dir = len > 1e-12f ? piece.delta / len : glm::vec3(0.0f);
         glm::vec3 side = piece.center - x;
         side -= dir * glm::dot(side, dir);
         if (way) {
-            const glm::vec3 slopeF = dist > 1e-12f ? r * (-6.0f * s * (1.0f - s) * e * s / (t * cut * dist)) : glm::vec3(0.0f);
+            const glm::vec3 slopeF = dist > 1e-12f ? r * (-6.0f * s * (1.0f - s) * e * s / (std::max(t, 1e-4f) * cut * dist)) // (the slope alone is held off the rim)
+                                                     : glm::vec3(0.0f);
             const glm::mat3 across = glm::mat3(1.0f) - glm::outerProduct(dir, dir);
             const glm::mat3 G = glm::outerProduct(piece.delta + side * piece.amount, slopeF) - across * (piece.amount * f * piece.size);
             *way = *way + (G * *way) * (weight * in) + glm::outerProduct(piece.delta * f + side * (piece.amount * f), slope);
