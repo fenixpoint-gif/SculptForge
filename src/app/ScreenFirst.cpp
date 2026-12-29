@@ -370,7 +370,7 @@ bool App::screenFirstAheadBegin(bool again) {
         };
         s.tell = [pick = p.againPick](std::shared_ptr<const LayAhead::Seen> seen) { pick->ahead(std::move(seen)); };
     }
-    if (s.shows) s.beside = [maker = std::make_shared<RayBoxesMaker>(doc_.mesh, doc_.bvh)](const LayAhead::Seen* before, const LayAhead::Seen& now) { return maker->make(before, now); };
+    if (s.shows) s.beside = [maker = std::make_shared<RayBoxesMaker>(doc_.mesh, doc_.bvh)](const LayAhead::Seen* before, const LayAhead::Seen& now, const std::function<bool()>& unread) { return maker->make(before, now, unread); };
     if (pictureAhead_->begin(std::move(s))) return true;
     SDL_Log("picture stroke: not laid ahead, another one still is");
     return false;
@@ -533,10 +533,10 @@ void App::screenFirstGather() {
 }
 
 bool App::screenFirstDab(float x, float y, float pressure) {
-    const DabSettings st = dabSettings();
+    const DabSettings st = pictureLiftSettings_ ? *pictureLiftSettings_ : dabSettings();
     if (pressure < 0.0f) pressure = strokePressure();
     pressure = st.pressureCurve.apply(pressure);
-    const CanvasRect c = canvasRect();
+    const CanvasRect c = pictureLiftCanvas_ ? *pictureLiftCanvas_ : canvasRect();
     const float scale = c.h > 0.0f ? picture_->pic.height() / c.h : 1.0f; // (the window's points to pixels)
     ScreenSculpt::Dab d;
     d.x = (x - c.x) * scale;
@@ -549,11 +549,13 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     d.invert = st.invert;
     d.share = glm::distance(glm::vec2(x, y), lastDabScreen_) / dabSpacingPx(st.radiusPx, 0.15f); // (ScreenSculpt::pen: the way since the last call; at the press whatever)
     lastDabScreen_ = glm::vec2(x, y);
-    const bool shaped = pictureTile_ || screenFirstShaped(); // (Roll's last tile comes when the stroke has ended)
-    if (shaped) screenFirstStamp(d, glm::vec2(x, y), pressure, 0.0f);
+    // (By its first dab for the whole stroke: another alpha picked after the lift is not for the dabs still waiting. A tile: Roll's last comes when the stroke has ended.)
+    if (picture_->pic.dabs() == 0) pictureShaped_ = pictureTile_ || screenFirstShaped();
+    if (pictureShaped_) screenFirstStamp(d, st, glm::vec2(x, y), pressure, 0.0f);
     const Uint64 t0 = SDL_GetTicksNS();
     if (pictureAhead_ && picture_->pick) picture_->pick->ahead(pictureAhead_->seen(picture_.get()));
-    const bool hit = shaped ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
+    if (testPictureDabMs_ > 0) SDL_Delay(uint32_t(testPictureDabMs_));
+    const bool hit = pictureShaped_ ? picture_->pic.dab(d) : picture_->pic.pen(d); // (a stamp is laid whole where the mesh's brush lays it, never by shares)
     screenFirstAheadNext();
     if (pictureAhead_ && picture_->laidAhead != PictureStroke::Ahead::Again) {
         const PictureStroke* p = picture_.get();
@@ -562,6 +564,7 @@ bool App::screenFirstDab(float x, float y, float pressure) {
     }
     const double ms = msSince(t0);
     picture_->dabMs += ms, picture_->frameMs += ms;
+    picture_->dearestMs = std::max(picture_->dearestMs, ms), picture_->over50 += ms > 50.0, picture_->over100 += ms > 100.0;
     return hit;
 }
 
@@ -582,8 +585,12 @@ void App::screenFirstTwins() {
     if (!copy) return drop();
     if (screenFirst_ != ScreenFirst::Off || picture_ || drag_ != Drag::None || strokeDraining() || doc_.sculptor.strokeActive() || mesh.dirty() || mesh.trianglesDirty() || mesh.changeStamp == 0) return;
     if (pictureTwins_ && pictureTwins_->fits(mesh, *copy)) {
-        // (undo or redo back to a position the list is whole at: kept, not made anew)
-        if (std::find(pictureTwinsAtSteps_.begin(), pictureTwinsAtSteps_.end(), doc_.undo.topSeq()) != pictureTwinsAtSteps_.end()) pictureTwinsAt_ = mesh.changeStamp;
+        // (undo or redo back to a position the list is whole at: kept, not made anew. Only when the history has moved: a layer's slider moves the mesh
+        // without a step, at a position that was whole.)
+        if (const uint64_t at = doc_.undo.revision(); at != pictureTwinsRevision_) {
+            pictureTwinsRevision_ = at;
+            if (std::find(pictureTwinsAtSteps_.begin(), pictureTwinsAtSteps_.end(), doc_.undo.topSeq()) != pictureTwinsAtSteps_.end()) pictureTwinsAt_ = mesh.changeStamp;
+        }
         if (pictureTwinsAt_ == mesh.changeStamp) return drop();
     }
     // Only after 1 s without a pen: a list made between two strokes of a hand would mostly be thrown away.
@@ -624,7 +631,7 @@ void App::screenFirstTwins() {
 void App::screenFirstTwinsTaken() {
     pictureTwins_ = pictureTwinsAhead_.making.get();
     pictureTwinsAt_ = pictureTwinsAhead_.change;
-    pictureTwinsAtSteps_.clear();
+    pictureTwinsAtSteps_.clear(), pictureTwinsRevision_ = doc_.undo.revision();
     if (pictureTwinsAt_ == doc_.mesh.changeStamp) pictureTwinsAtSteps_.push_back(doc_.undo.topSeq());
     SDL_Log("picture stroke: the mesh copied for the twins in %d frames, %.1f ms in all, the longest %.1f", pictureTwinsAhead_.frames, pictureTwinsAhead_.ms, pictureTwinsAhead_.worst);
 }
@@ -655,19 +662,17 @@ void App::screenFirstShow() {
         }
     }
     if (screenFirst_ != ScreenFirst::Painting) return;
-    if (!screenFirstSameView()) { // (the view moved under the pen: the stroke ends there)
-        const Camera now = camera_;
-        camera_ = screenFirstCamera_;
-        if (screenFirstRelease()) drag_ = Drag::None;
-        camera_ = now;
+    if (!pictureEnds_ && !screenFirstSameView()) { // (the view moved under the pen: the stroke ends there)
+        if (screenFirstRelease() && drag_ == Drag::Stroke) drag_ = Drag::None; // (any other drag is a new one: the stroke was catching up)
         return;
     }
     const Uint64 t0 = SDL_GetTicksNS();
     const auto took = [&] {
         const double ms = msSince(t0);
-        picture_->shownMs += ms;
+        picture_->shownMs += ms, picture_->dearestShownMs = std::max(picture_->dearestShownMs, ms);
         picture_->worstMs = std::max(picture_->worstMs, std::exchange(picture_->frameMs, 0.0) + ms);
     };
+    picture_->pic.holdShown(!dabQueue_.empty());
     if (pictureByCard_) {
         const ScreenSculpt::News news = picture_->pic.takeNews();
         took();
@@ -707,7 +712,7 @@ std::shared_ptr<App::PictureStroke> App::newPictureStroke() {
     p->covered.reset(), p->coveredImage.reset(), p->copy.reset();
     p->laidAhead = PictureStroke::Ahead::No, p->againPick.reset(), p->lookedAt = 0;
     p->turn = PictureStroke::Open, p->after.reset();
-    p->dabMs = p->shownMs = p->frameMs = p->worstMs = 0.0, p->lift = 0;
+    p->dabMs = p->shownMs = p->frameMs = p->worstMs = p->dearestMs = p->dearestShownMs = 0.0, p->over50 = p->over100 = 0, p->lift = 0;
     p->number = ++pictureNumber_;
     return p;
 }
@@ -733,18 +738,29 @@ void App::screenFirstWaiting() {
     pictureWaiting_ = std::move(now);
 }
 
-bool App::screenFirstRelease() {
-    rollLastTile();
+bool App::screenFirstRelease(bool mayWait) {
+    rollLastTile(); // (into the queue: the last of the dabs that may wait below)
     SF_SPAN("picture: release");
+    // Pen up with dabs still waiting: the frames go on placing them by their budget and the last one ends the stroke (drainStrokeDabs). Whoever needs
+    // the stroke ended calls this, or drainStrokeDabs(0.0): all at once.
+    if (mayWait && screenFirst_ == ScreenFirst::Painting && !dabQueue_.empty()) return pictureLiftSettings_ = dabSettings(), pictureLiftCanvas_ = canvasRect(), pictureLiftWaits_ = true;
+    pictureLiftWaits_ = false;
+    // On the view the stroke was drawn on, whatever it has been turned to since: the dabs still waiting and the picture that goes to the card.
+    const Camera now = camera_;
+    if (screenFirst_ == ScreenFirst::Painting) camera_ = screenFirstCamera_;
     drainStrokeDabs(0.0);
-    if (screenFirst_ != ScreenFirst::Painting) return false;
+    pictureLiftSettings_.reset(), pictureLiftCanvas_.reset();
+    if (screenFirst_ != ScreenFirst::Painting) return camera_ = now, false;
     picture_->pic.lift(); // (every end of a stroke comes through here: the dab it had only begun goes off the picture)
     picture_->pick.reset(), picture_->pic.pickWith(nullptr); // (the mesh was only lent while the pen was down: whatever ended the stroke may change it now)
+    pictureEnds_ = true; // (its last dab can come after the view has turned: it must not be ended once more in here)
     screenFirstShow();
+    pictureEnds_ = false;
     if (const char* to = std::getenv("SF_PICTURE_SHOTS"); to && *to) { // the picture as the pen left it, beside the mesh's next frame
         screenFirstShot(to, 1);
         screenFirstShots_ = 1;
     }
+    camera_ = now;
     picture_->lift = liftAt_ = SDL_GetTicksNS();
     pictureStrokes_.push_back(std::move(picture_));
     screenFirst_ = ScreenFirst::Off;
@@ -894,6 +910,7 @@ void App::screenFirstLay(PictureStroke& p) {
     }
     const double laid = msSince(t0);
     doc_.sculptor.moveVertices(doc_.mesh, doc_.bvh, points, moves);
+    SDL_Log("picture stroke: its dearest dab %.1f ms, %d over 50, %d over 100, its dearest showing of one begun %.1f ms", p.dearestMs, p.over50, p.over100, p.dearestShownMs);
     SDL_Log("picture stroke: %zu dabs (%.2f ms each, shown in between %.1f ms in all, at most %.1f ms in a frame) on %zu points in %.1f ms: laid %.1f (%s), moved with normals and tree %.1f", pic.dabs(),
             p.pic.dabs() ? p.dabMs / double(p.pic.dabs()) : 0.0, p.shownMs, p.worstMs, points.size(), msSince(t0), laid, pic.layLog().c_str(), msSince(t0) - laid);
     const double *whole = p.pic.dabParts(false), *shown = p.pic.dabParts(true);
@@ -929,7 +946,7 @@ void App::screenFirstDone() {
     firstDabPending_ = waits;
     std::shared_ptr<PictureStroke> p = std::move(pictureStrokes_.front());
     pictureStrokes_.pop_front(), ++pictureLaid_;
-    if (p->copy && pictureTwinsCurrent_) pictureTwinsAt_ = doc_.mesh.changeStamp, pictureTwinsAtSteps_.push_back(doc_.undo.topSeq()); // (a mirrored stroke keeps the pairs)
+    if (p->copy && pictureTwinsCurrent_) pictureTwinsAt_ = doc_.mesh.changeStamp, pictureTwinsAtSteps_.push_back(doc_.undo.topSeq()), pictureTwinsRevision_ = doc_.undo.revision(); // (a mirrored stroke keeps the pairs)
     if (afterLiftBusy()) pictureOnMesh_.push_back(p);
     SDL_Log("picture stroke: on the mesh and with the renderer %.1f ms after the lift, %zu more waiting, undo steps %zu", msSince(p->lift), pictureStrokes_.size(), doc_.undo.undoCount());
     pictureSpare_ = std::move(p); // (cleared by its next begin)
@@ -1472,6 +1489,7 @@ void App::screenFirstHeld() {
 bool App::screenFirstPress(float x, float y, Uint8 button) {
     SF_SPAN("picture: press");
     if (!replayingHeld_) pictureWaited_ = nullptr;
+    if (pictureLiftWaits_) return false; // (held with its movements until the stroke before has all its dabs: onMouseDown)
     if (pictureStrokes_.empty() && !pictureRest_) return false;
     pictureWaitWhy_ = "?";
     const bool taken = screenFirstPressNow(x, y, button);
