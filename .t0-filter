@@ -1,0 +1,2 @@
+^(ui_undo_while_landing.*|ui_undo_at_once|ui_undo_at_once_mirror|ui_undo_redo_moving|ui_undo_trailing_stroke|ui_close_trailing_stroke|ui_undo_waiting_strokes|ui_picture_strokes_ahead|ui_picture_mirror|ui_after_lift_pictures|ui_after_lift_turned|bench_take_refuses_files)$
+
