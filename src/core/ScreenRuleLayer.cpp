@@ -14,7 +14,10 @@ struct Layer final : ScreenSculpt::Rule {
     Layer() {
         remembers = true; // (p.note: how high the point has risen, today's layerDone_)
         weighs = true;    // (a height: a masked point goes to a share of it, not there by shares of each step)
-        goes = 0.16f;     // (from the height 0.08 r one way to the same the other way)
+        goes = 0.16f;     // (from the height 0.08 r one way to the same the other way, at full strength: most() below says it for the dab's own)
+    }
+    float most(const ScreenSculpt::OnMesh& d, float) const override {
+        return 0.16f * d.kernel.s * d.kernel.r; // (the pen's ray widens its boxes by this at every dab: no wider than need be)
     }
     bool card(const ScreenSculpt::OnMesh& d, std::array<glm::vec4, 8>& out, StampPack&, size_t) const override { // (ruleLayer in render/RuleShader.h)
         const PlaneKernel& k = d.kernel;
