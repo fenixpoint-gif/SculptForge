@@ -70,6 +70,10 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     const auto rule = screenRecipeRule(recipe, &shape);
     CHECK(rule != nullptr);
     std::vector<DabParams> dabs; // today's, of the last stroke
+    bool plain = false;          // today's and the picture's stroke with plain Standard
+    const bool steep = folds > 0.0f && tilt > 0.0f && strength == 0.5f && (std::string(name) == "Splinters" || std::string(name) == "Bolt Head");
+    std::vector<std::vector<glm::vec3>> after; // today's surface after each dab, for the two whose sides part
+    bool keep = steep;
     // Today's stroke, its pen moved by `aside`; `each` is told where on the screen every dab went.
     const auto todays = [&](const glm::vec3& aside, const std::function<void(const glm::vec4&)>& each) {
     Mesh today = mesh;
@@ -92,8 +96,12 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
         p.alpha = shape.alpha.get(), p.alphaUp = shape.up;
         p.strokeDelta = first ? glm::vec3(0.0f) : p.center - last;
         last = p.center, first = false;
-        by.dabRecipe(today, mine, recipe, p, Symmetry{false, false, false});
+        if (plain)
+            by.dab(today, mine, BrushType::Standard, p, Symmetry{false, false, false});
+        else
+            by.dabRecipe(today, mine, recipe, p, Symmetry{false, false, false});
         dabs.push_back(p);
+        if (keep) after.push_back(today.positions);
         each(c);
     }
     by.endStroke();
@@ -107,6 +115,7 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
         d.radius = kRadius * v.proj[1][1] * 0.5f * kSize, d.strength = strength, d.invert = invert, d.rule = rule;
         CHECK(pic.dab(d));
     });
+    keep = false;
     ScreenSculpt::Scratch scratch;
     // the rule's word for how far a dab takes a point, held at every point under every dab
     size_t over = 0;
@@ -134,7 +143,13 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
         Mesh m = mesh;
         std::vector<uint32_t> all(m.vertexCount());
         std::iota(all.begin(), all.end(), 0u);
-        for (const DabParams& p : own) {
+        bool told = false;
+        float topNow = 0.0f;
+        for (const glm::vec3& w : theirs) topNow = std::max(topNow, glm::length(w));
+        for (size_t k = 0; k < own.size(); ++k) {
+            const DabParams& p = own[k];
+            const std::vector<glm::vec3> before = steep && !told ? m.positions : std::vector<glm::vec3>();
+            const std::vector<glm::vec3> normals = steep && !told ? m.normals : std::vector<glm::vec3>();
             ScreenSculpt::OnMesh d;
             d.kernel = PlaneKernel::forDab(BrushType::Standard, p, -p.viewDir, p.center);
             d.share = 1.0f, d.rule = rule.get(), d.up = p.alphaUp;
@@ -145,6 +160,30 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
                 if (glm::vec3 by2; d.offset(at, by2)) m.positions[i] += by2;
             }
             m.recomputeAllNormals();
+            if (steep && !told && k < after.size()) {
+                size_t worstAt = 0, parted = 0, under = 0;
+                float by3 = 0.0f;
+                for (size_t i = 0; i < m.positions.size(); ++i) {
+                    const float e = glm::distance(m.positions[i], after[k][i]);
+                    parted += e > 0.05f * topNow;
+                    if (e > by3) by3 = e, worstAt = i;
+                    under += glm::distance(before[i], p.center) <= kRadius * 1.4143f;
+                }
+                if (by3 > 0.05f * topNow) {
+                    told = true;
+                    const glm::vec3 was = before[worstAt], o = was - p.center;
+                    const glm::vec3 up = glm::normalize(p.alphaUp - p.viewDir * glm::dot(p.alphaUp, p.viewDir)), right = glm::cross(up, -p.viewDir);
+                    const float u = glm::dot(o, right) / kRadius, w = glm::dot(o, up) / kRadius;
+                    const float fo = d.own.x, ft = BrushAlpha::footprintOf(under, 1.4143f);
+                    const glm::vec3 wasTheirs = k ? after[k - 1][worstAt] : mesh.positions[worstAt];
+                    std::printf("  PART|%s|dab %zu|points apart %zu|u %.4f v %.4f|off centre %.3f r|facing %.3f|already apart %.6f|moved ours %.6f today %.6f|"
+                                "footprint ours %.5f mesh %.5f|alpha at ours %.3f at mesh %.3f\n",
+                                name, k, parted, double(u), double(w), double(glm::length(o) / kRadius), double(glm::dot(normals[worstAt], p.viewDir)),
+                                double(glm::distance(was, wasTheirs) / topNow), double(glm::distance(m.positions[worstAt], was) / topNow),
+                                double(glm::distance(after[k][worstAt], wasTheirs) / topNow), double(fo), double(ft),
+                                double(shape.alpha->sample(u, w, fo)), double(shape.alpha->sample(u, w, ft)));
+                }
+            }
         }
         float high = 0.0f;
         std::vector<float> off;
@@ -178,6 +217,36 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     for (const glm::vec3& aside : {side * half, side * -half, right * half, right * -half}) {
         const std::vector<glm::vec3> other = todays(aside, [](const glm::vec4&) {});
         for (size_t i = 0; i < other.size(); ++i) floor = std::max(floor, glm::distance(other[i], theirs[i]));
+    }
+    // Where the picture puts each dab beside where today's pen lands, along the pen's ray and across it (+ along: deeper), in radii.
+    const auto pick = [&](const ScreenSculpt& of, const char* what) {
+        const auto ours3 = of.onMesh(&mesh, &scratch);
+        std::printf("  PICK|%s|%s|", name, what);
+        float most = 0.0f, mostAcross = 0.0f;
+        for (size_t i = 0; i < std::min(ours3.size(), dabs.size()); ++i) {
+            const glm::vec3 e = ours3[i].kernel.center - dabs[i].center;
+            const float along = glm::dot(e, look), across = glm::length(e - look * along);
+            most = std::max(most, std::abs(along)), mostAcross = std::max(mostAcross, across);
+            std::printf("%+.3f/%.3f ", double(along / kRadius), double(across / kRadius));
+        }
+        std::printf("|worst along %.3f across %.3f\n", double(most / kRadius), double(mostAcross / kRadius));
+    };
+    const std::string cell = name;
+    if (folds > 0.0f && tilt > 0.0f && ((strength == 0.5f && (cell == "Stone Carve" || cell == "Flat Plane" || cell == "Hex Armour")) || (strength == 1.0f && cell == "Stone Carve"))) {
+        pick(pic, strength == 1.0f ? "recipe 100" : "recipe 50");
+        if (cell == "Stone Carve" && strength == 0.5f) { // plain Standard, the same cell
+            plain = true;
+            ScreenSculpt flat;
+            CHECK(flat.begin(v, depth));
+            todays(glm::vec3(0.0f), [&](const glm::vec4& c) {
+                ScreenSculpt::Dab d;
+                d.x = (c.x / c.w * 0.5f + 0.5f) * kSize, d.y = (c.y / c.w * 0.5f + 0.5f) * kSize;
+                d.radius = kRadius * v.proj[1][1] * 0.5f * kSize, d.strength = strength, d.invert = invert, d.brush = BrushType::Standard;
+                CHECK(flat.dab(d));
+            });
+            pick(flat, "Standard 50");
+            plain = false;
+        }
     }
     // (B) the pen free (cto): a floor under 30 %: apart at most 15 % or 1.25 x the floor; over it: the roughness (rms of the heights under the stroke) as today's.
     double mine3 = 0.0, their3 = 0.0;
