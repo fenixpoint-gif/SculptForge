@@ -438,3 +438,112 @@ TEST(elastic_path_tendril_is_the_brush_at_any_frame_rate) {
             CHECK(own <= std::max(0.5f * spread, 0.01f * kRadius));
         }
 }
+
+namespace {
+
+// Elastic Tendril, point against point: strokes on a flat sheet and on folds, the brush's dabs beside the card's list, each on its own mesh, pressed
+// where that mesh is under the pen. `size` is the brush's radius along a stroke (Pressure > Size; along the normal the tip's depth).
+struct Pull {
+    glm::vec2 at, by;
+    float bend; // (sideways, in radii: a hooked stroke)
+    float grow; // the size at the stroke's end, 1 at its start
+};
+Mesh sheet(float fold) {
+    Mesh m = makePlane(220, 2.4f);
+    for (glm::vec3& q : m.positions) q = glm::vec3(q.x, -q.z, q.y);
+    if (fold > 0.0f)
+        for (glm::vec3& q : m.positions) q.z = fold * std::cos(18.0f * q.x) * std::cos(11.0f * q.y);
+    m.recomputeAllNormals();
+    return m;
+}
+std::vector<glm::vec3> pulls(const Mesh& start, const std::vector<Pull>& strokes, int fps, Symmetry sym, bool card) {
+    Document doc = makeDoc(start);
+    for (const Pull& s : strokes) {
+        RayHit hit;
+        CHECK(doc.bvh.raycast(doc.mesh, glm::vec3(s.at, 4.0f), kView, hit));
+        const glm::vec3 press(s.at, 4.0f - hit.t);
+        const auto pen = [&](float t) {
+            const glm::vec2 side(-s.by.y, s.by.x);
+            return press + glm::vec3(s.by * t + side * (s.bend * std::sin(3.1416f * t)), 0.0f);
+        };
+        CHECK(doc.sculptor.beginStroke(doc.mesh, "Elastic Tendril"));
+        ElasticPath path;
+        path.begin(KelvinletKind::Grab, press, kRadius, -kView, doc.sculptor.kelvinlet, true);
+        glm::vec3 last = press;
+        for (float t : frames(0.5f, fps)) {
+            const float size = 1.0f + (s.grow - 1.0f) * t;
+            if (card) {
+                path.dragTo(pen(t), 1.0f, size);
+                continue;
+            }
+            DabParams p;
+            p.viewDir = kView, p.radius = kRadius * size, p.strength = 0.5f;
+            const glm::vec3 delta = pen(t) - last;
+            const int steps = std::clamp(int(std::ceil(glm::length(delta) / (p.radius * 0.15f))), 1, 64);
+            p.strokeDelta = delta / float(steps);
+            for (int i = 0; i < steps; ++i) {
+                p.center = last;
+                doc.sculptor.dab(doc.mesh, doc.bvh, BrushType::KelvinSnake, p, sym);
+                last += p.strokeDelta;
+            }
+        }
+        if (card) {
+            KelvinletStep how;
+            how.center = press, how.radius = kRadius, how.viewDir = kView, how.axis = -kView;
+            CHECK(doc.sculptor.layElastic(doc.mesh, doc.bvh, path, how, sym));
+        }
+        doc.sculptor.endStroke();
+    }
+    return doc.mesh.positions;
+}
+struct Spread {
+    float median = 0.0f, p99 = 0.0f, worst = 0.0f;
+};
+Spread spreadOf(std::vector<float>& d) {
+    if (d.empty()) return {};
+    std::sort(d.begin(), d.end());
+    return {d[d.size() / 2] / kRadius, d[(d.size() - 1) * 99 / 100] / kRadius, d.back() / kRadius};
+}
+
+} // namespace
+
+TEST(elastic_path_tendril_point_by_point_one_and_ten_strokes) {
+    const std::vector<Pull> ten = {
+        {{0.00f, 0.00f}, {0.45f, 0.25f}, 0.0f, 1.0f},   {{-0.35f, 0.20f}, {-0.35f, 0.15f}, 0.0f, 1.0f}, {{0.10f, 0.40f}, {0.00f, 0.40f}, 0.3f, 1.0f},
+        {{0.15f, -0.35f}, {0.05f, -0.45f}, 0.0f, 1.0f}, {{0.40f, 0.05f}, {0.35f, -0.20f}, -0.3f, 1.0f}, {{-0.40f, -0.20f}, {-0.30f, -0.25f}, 0.0f, 1.0f},
+        {{0.20f, 0.15f}, {0.30f, 0.35f}, 0.0f, 1.0f},   {{-0.20f, 0.30f}, {-0.20f, 0.35f}, 0.0f, 1.0f}, {{0.30f, -0.20f}, {-0.50f, 0.10f}, 0.0f, 1.0f},
+        {{-0.10f, -0.15f}, {0.10f, 0.45f}, 0.2f, 1.0f},
+    };
+    struct Set {
+        const char* name;
+        std::vector<Pull> strokes;
+    };
+    const Set sets[] = {{"one stroke", {ten[0]}},
+                        {"one stroke, hooked", {ten[4]}},
+                        {"one stroke, the size to 1.5", {{ten[0].at, ten[0].by, 0.0f, 1.5f}}},
+                        {"one stroke, the size to 0.6", {{ten[0].at, ten[0].by, 0.0f, 0.6f}}},
+                        {"ten strokes", ten}};
+    std::printf("  how far a point is from where the brush at 60 frames leaves it, in radii, over the points either moved: median / p99 / worst\n");
+    for (float fold : {0.0f, 0.05f}) {
+        const Mesh start = sheet(fold);
+        for (const Set& set : sets)
+            for (const Symmetry& sym : {Symmetry{false, false, false}, Symmetry{true, false, false}}) {
+                const std::vector<glm::vec3> today = pulls(start, set.strokes, 60, sym, false), list = pulls(start, set.strokes, 60, sym, true);
+                const std::vector<glm::vec3> slow = pulls(start, set.strokes, 30, sym, false), fast = pulls(start, set.strokes, 144, sym, false);
+                std::vector<float> off, own, moved;
+                for (size_t v = 0; v < today.size(); ++v) {
+                    const float m = std::max(glm::distance(today[v], start.positions[v]), glm::distance(list[v], start.positions[v]));
+                    if (m < 0.01f * kRadius) continue;
+                    moved.push_back(m);
+                    off.push_back(glm::distance(list[v], today[v]));
+                    own.push_back(std::max(glm::distance(slow[v], today[v]), glm::distance(fast[v], today[v])));
+                }
+                const Spread a = spreadOf(off), b = spreadOf(own), c = spreadOf(moved);
+                std::printf("  %-6s %-28s %-2s %6zu points | list off the brush %.4f / %.4f / %.3f | the brush at 30 and 144 %.4f / %.4f / %.3f | moved %.3f / %.3f / %.3f\n",
+                            fold > 0.0f ? "folds" : "flat", set.name, sym.x ? "X" : "", off.size(), a.median, a.p99, a.worst, b.median, b.p99, b.worst, c.median, c.p99, c.worst);
+                CHECK(off.size() > 500);
+                CHECK(a.median <= std::max(1.25f * b.median, 0.01f));
+                CHECK(a.p99 <= std::max(1.25f * b.p99, 0.05f));
+            }
+    }
+}

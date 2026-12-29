@@ -239,3 +239,281 @@ wait_value strokes_waiting == 0 30
 wait_idle 30
 wait 0.3
 expect_value moved_exact == 0
+
+# One cell per option: the dabs (SF_LIVE_MOVE=0), then the pen on the new road, and every point against the dabs'. Surface distance is not this brush's
+# (its dabs never take it). Connected only is refused by the card: what is joined is asked at the moving tip, so it goes in dabs as before.
+
+# none
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max opt0
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $opt0*0.15
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+
+# surface distance
+action draw.surface_distance
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max opt1
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $opt1*0.15
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.surface_distance
+
+# front faces only
+action draw.front_faces
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max opt2
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $opt2*0.15
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.front_faces
+
+# view falloff
+action draw.view_falloff
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max opt3
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $opt3*0.15
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.view_falloff
+
+# connected only
+action draw.connected_only
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max opt4
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 0
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $opt4*0.15
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.connected_only
+
+# connected only and surface distance
+action draw.connected_only
+action draw.surface_distance
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max opt5
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 0
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $opt5*0.15
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.connected_only
+action draw.surface_distance
+
+# Undo and Escape with the pen down, the dabs and the card alike. Undo takes back the stroke under the pen, only it, and the pen pulls nothing more;
+# Escape leaves the stroke alone: it lands at the lift and is one undo step.
+
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.38 0.42 0.24 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+remember moved_sum first0
+snapshot
+remember undo_steps before0
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0
+mouse_move 0.80 0.55
+wait 0.3
+expect_value moved_exact == 0
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0
+expect_value undo_steps == $before0
+expect_value live_move_active == 0
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+key escape
+wait 0.3
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+expect_value undo_steps == $before0+1
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+
+env SF_LIVE_MOVE 1
+snapshot
+stroke 0.38 0.42 0.24 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+remember moved_sum first1
+snapshot
+remember undo_steps before1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0
+mouse_move 0.80 0.55
+wait 0.3
+expect_value moved_exact == 0
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0
+expect_value undo_steps == $before1
+expect_value live_move_active == 0
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+key escape
+wait 0.3
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+expect_value undo_steps == $before1+1
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3

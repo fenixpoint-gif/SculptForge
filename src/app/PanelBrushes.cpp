@@ -200,7 +200,7 @@ void App::tendrilTo(float x, float y) {
     p.alpha = &doc_.brushAlpha;
     p.alphaUp = screenUpVector(0.0f);
     if (snake && kelvinOnCard_) { // the card's list takes the way; the mesh waits for the lift
-        const float size = pressureSizeOn() ? std::max(pressure, 0.05f) : 1.0f;
+        const float size = p.radius / std::max(kelvinRadius_, 1e-9f); // (pressure's share, and the tip's depth against the press's: along the normal)
         liveMove_.path.dragTo(target, std::min(1.0f, 2.0f * std::clamp(p.strength, 0.0f, 1.0f) * std::clamp(p.pressure, 0.0f, 1.0f)), size);
         grabLast_ = target;
         return;

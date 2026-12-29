@@ -10,7 +10,7 @@ namespace sf {
 void ElasticPath::begin(KelvinletKind kind, const glm::vec3& center, float radius, const glm::vec3& axis, const KelvinletSettings& settings, bool tendril) {
     kernel_ = makeKelvinletKernel(kind, radius, settings, tendril);
     tendril_ = tendril;
-    size_ = 1.0f;
+    size_ = most_ = 1.0f;
     travel_ = since_ = 0.0f;
     radius_ = std::max(radius, 1e-6f);
     axis_ = axis;
@@ -27,7 +27,7 @@ void ElasticPath::begin(KelvinletKind kind, const glm::vec3& center, float radiu
 float ElasticPath::pieceSize(float travel) const { return tendril_ ? size_ * std::max(0.4f, 1.0f / (1.0f + travel / (4.0f * radius_ * size_))) : 1.0f; }
 
 void ElasticPath::dragTo(const glm::vec3& to, float share, float size) {
-    if (tendril_) size_ = std::clamp(size, 0.05f, 1.0f);
+    if (tendril_) size_ = std::clamp(size, 0.05f, 4.0f), most_ = std::max(most_, size_);
     // `from_` is where the last whole piece ended, `to_` the pen, `moved_` what the surface was asked to move between them.
     const float step = (tendril_ ? kTug * size_ : kWay) * radius_;
     glm::vec3 at = to_;

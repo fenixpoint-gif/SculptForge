@@ -876,18 +876,20 @@ void App::elasticLaid() {
 bool App::liveElasticBegin() {
     Sculptor& sc = doc_.sculptor;
     const Mesh& mesh = doc_.mesh;
-    // (Connected only: what is joined to the press depends on how far the drag goes. The steps.)
-    if (!liveMoveEnabled() || &displayedMesh() != &doc_.mesh || mesh.topologyDirty || !mesh.changedTriangles.empty() || (uiPrefs_.connectedOnly && !uiPrefs_.surfaceDistance) || !sc.laysElastic(mesh))
+    const bool tendril = strokeBrush_ == BrushType::KelvinSnake; // (Elastic Tendril: a Grab whose pull goes with the tip)
+    // (Surface distance: not Elastic Tendril's, whose dabs never take it. Connected only: what is joined depends on how far
+    // the drag goes, for a tendril at its moving tip. The steps.)
+    const bool surface = !tendril && uiPrefs_.surfaceDistance;
+    if (!liveMoveEnabled() || &displayedMesh() != &doc_.mesh || mesh.topologyDirty || !mesh.changedTriangles.empty() || (uiPrefs_.connectedOnly && !surface) || !sc.laysElastic(mesh))
         return false;
     KelvinletStep how;
     how.center = kelvinCenter_;
     how.radius = kelvinRadius_;
     how.viewDir = partCamera().forward();
     how.axis = -partCamera().forward();
-    const bool tendril = strokeBrush_ == BrushType::KelvinSnake; // (Elastic Tendril: a Grab whose pull goes with the tip)
     how.frontFacesOnly = !tendril && frontFacesOnly_; // (tendrilTo's dabs don't take it)
     how.connectedOnly = uiPrefs_.connectedOnly;
-    how.surfaceDistance = uiPrefs_.surfaceDistance;
+    how.surfaceDistance = surface;
     const KelvinletKind kind = tendril || strokeBrush_ == BrushType::KelvinGrab ? KelvinletKind::Grab : strokeBrush_ == BrushType::KelvinTwist ? KelvinletKind::Twist : KelvinletKind::Scale;
     LiveMove live;
     live.path.begin(kind, kelvinCenter_, kelvinRadius_, how.axis, sc.kelvinlet, tendril);

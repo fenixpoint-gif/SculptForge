@@ -807,7 +807,7 @@ bool Sculptor::layElastic(Mesh& mesh, BVH& bvh, const ElasticPath& path, const K
     const glm::vec3 mid = 0.5f * (lo + hi);
     float reach = 0.0f;
     for (const ElasticPiece& p : pieces) reach = std::max(reach, glm::distance(mid, p.center));
-    reach += path.cut();
+    reach += path.span();
     struct Copy {
         glm::vec3 axis{0.0f};
         std::vector<ElasticPiece> pieces;

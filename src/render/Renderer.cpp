@@ -6829,7 +6829,7 @@ bool Renderer::setElastic(uint32_t id, const ElasticPath& path, std::span<const 
             if (i >= elasticSeen_) centers.push_back(at);
         }
     if (const GLint most = gl::maxTextureBufferTexels(); most < 0 || data.size() > size_t(most)) return off();
-    grab_.reachElastic(slot->bounds, centers, path.cut());
+    grab_.reachElastic(slot->bounds, centers, path.span());
     // No point goes farther than this. Grab: at most each piece's pull per copy. Twist: a point stays at its distance. Scale: the flow is |amount| * distance at most.
     for (size_t i = std::min(elasticSeen_, path.wholePieces()); i < path.wholePieces(); ++i) elasticWay_ += k.kind == KelvinletKind::Grab ? glm::length(pieces[i].delta) : std::abs(pieces[i].amount);
     float way = elasticWay_;

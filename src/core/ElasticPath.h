@@ -33,7 +33,8 @@ public:
     // `tendril` (a Grab): the narrower pull, which goes with the tip and tapers as it travels (Sculptor::dabKelvinlet).
     void begin(KelvinletKind kind, const glm::vec3& center, float radius, const glm::vec3& axis, const KelvinletSettings& settings, bool tendril = false);
     // Grab: the load goes on to `to`, the surface under it by `share` of that (Intensity, pressure).
-    // `size`: the brush's radius now, in the path's (a tendril under Pressure > Size; 0..1).
+    // `size`: the brush's radius now, in the path's (a tendril under Pressure > Size, or whose tip has
+    // come nearer or gone farther along the normal; 0.05..4).
     void dragTo(const glm::vec3& to, float share, float size = 1.0f);
     // Twist / Scale: this much more.
     void turnBy(float amount);
@@ -43,6 +44,7 @@ public:
     size_t wholePieces() const { return whole_.size(); }
     const KelvinletKernel& kernel() const { return kernel_; }
     float cut() const { return cut_; }
+    float span() const { return cut_ * most_; } // (how far the widest piece reaches from its centre)
     float radius() const { return radius_; }
     const glm::vec3& axis() const { return axis_; }
     KelvinletKind kind() const { return kernel_.kind; }
@@ -56,6 +58,7 @@ private:
     float radius_ = 1.0f, cut_ = 1.0f, rest_ = 0.0f;
     float pieceSize(float travel) const;
     bool tendril_ = false;
+    float most_ = 1.0f; // the largest size so far
     float size_ = 1.0f, travel_ = 0.0f, since_ = 0.0f; // the size now; the way to `from_`, and from there
 };
 
