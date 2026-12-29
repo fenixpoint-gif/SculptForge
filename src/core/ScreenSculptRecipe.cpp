@@ -21,7 +21,6 @@ struct RecipeRule final : ScreenSculpt::Rule {
     ScreenAlpha shape;                              // shaped(): this dab's alpha
 
     explicit RecipeRule(const BrushRecipe& r) : recipe(r) {
-        normals = r.frontFacesOnly; // which points face away is asked of the surface as the dabs before left it, as on the mesh
         edge = std::max(0.05f, 1.0f - r.hardness * 0.95f);
         exponent = 1.0f + r.tipSharpness * 5.0f;
         if (r.pattern != BrushRecipe::Pattern::None && r.patternAmount > 0.0f)
