@@ -1,0 +1,3 @@
+^(sculptforge_tests_[0-9]+of16|ui_new_engine_recipe|ui_new_engine_button|ui_new_engine_button_1440|ui_picture_.*|ui_undo_.*)$
+
+shots
