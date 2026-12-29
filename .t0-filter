@@ -1,0 +1,2 @@
+^(sculptforge_tests_[0-9]+of16|ui_stroke_picture_[a-z_]+|ui_picture_(held|mirror)|ui_undo_waiting_strokes[a-z_]*)$
+
