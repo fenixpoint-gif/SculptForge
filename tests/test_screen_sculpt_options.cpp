@@ -131,6 +131,12 @@ void check(const char* name, const Mesh& start, float tilt, const Option& option
         }
         std::printf("  %-14s each %zu: option changes today's stroke by %.3f of its height, ours by %.3f | apart %.3f\n", name, each, double(changes / top), double(ourChange / top),
                     double(apart / top));
+        float oursTop = 0.0f, plainTop = 0.0f, withoutTop = 0.0f;
+        for (size_t i = 0; i < start.positions.size(); ++i) {
+            oursTop = std::max(oursTop, glm::distance(ours.positions[i], start.positions[i])), plainTop = std::max(plainTop, glm::distance(plain.positions[i], start.positions[i]));
+            withoutTop = std::max(withoutTop, glm::distance(without.positions[i], start.positions[i]));
+        }
+        std::printf("  heights: today capped %.5f free %.5f | ours capped %.5f free %.5f\n", double(top), double(withoutTop), double(oursTop), double(plainTop));
         CHECK(top > 0.0f);
         CHECK(changes > 0.1f * top); // (the control: without this the line after the next could not fail)
         CHECK(ourChange > 0.1f * top);
