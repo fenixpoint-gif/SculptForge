@@ -551,10 +551,10 @@ TEST(elastic_path_tendril_point_by_point_one_and_ten_strokes) {
 namespace {
 
 // Plain Tendril on a mesh it does not refine: the dabs as tendrilTo places them, and the same sub-steps as pieces.
-std::vector<glm::vec3> tendrils(const Mesh& start, const std::vector<Pull>& strokes, Symmetry sym, bool card, float focal, bool masked, float hair = 0.0f) {
+std::vector<glm::vec3> tendrils(const Mesh& start, const std::vector<Pull>& strokes, Symmetry sym, bool card, float focal, bool masked, float hair = 0.0f, int play = 0) {
     Mesh from = start;
-    for (size_t v = 0; v < from.positions.size(); ++v) // (a few of a float's last bits, this way and that: what the drag itself makes of nothing)
-        from.positions[v] += hair * glm::vec3(std::sin(12.9898f * float(v)), std::sin(78.233f * float(v)), std::sin(37.719f * float(v)));
+    for (size_t v = 0; v < from.positions.size(); ++v) // (at most `hair` each, another way each play: what the drag itself makes of nothing)
+        from.positions[v] += hair / std::sqrt(3.0f) * glm::vec3(std::sin(12.9898f * float(v) + float(play)), std::sin(78.233f * float(v) + 2.0f * float(play)), std::sin(37.719f * float(v) + 3.0f * float(play)));
     Document doc = makeDoc(std::move(from));
     if (masked) {
         doc.mesh.mask.resize(doc.mesh.vertexCount());
@@ -618,17 +618,27 @@ TEST(elastic_path_pull_is_the_tendrils_dabs_point_by_point) {
                     for (size_t v = 0; v < dabs.size(); ++v)
                         if (dabs[v] != start.positions[v] || list[v] != start.positions[v]) off.push_back(glm::distance(dabs[v], list[v]));
                     const Spread a = spreadOf(off);
-                    // The dabs against themselves from a mesh a hair off: where a drag carries a point or leaves it at the brush's rim, a last bit
-                    // decides, and after crossing strokes the two ends are a radius apart. The list's worst is held to that, its 99 % to nothing.
-                    const std::vector<glm::vec3> again = tendrils(start, strokes, sym, false, focal, option == 2, 4e-7f);
-                    std::vector<float> own;
-                    for (size_t v = 0; v < dabs.size(); ++v)
-                        if (dabs[v] != start.positions[v] || list[v] != start.positions[v]) own.push_back(glm::distance(dabs[v], again[v]));
-                    const Spread b = spreadOf(own);
-                    std::printf("  %-5s %2d strokes, focal %+.1f, %-6s %6zu points: list off the dabs %.1e / %.1e / %.1e radii, the dabs off themselves %.1e / %.1e / %.1e\n", fold > 0.0f ? "folds" : "flat", count, focal,
-                                option == 0 ? "" : option == 1 ? "X" : "mask", off.size(), a.median, a.p99, a.worst, b.median, b.p99, b.worst);
+                    // cto's rule: the dabs against themselves from five meshes moved by at most a ten-thousandth of an edge. The list's worst is
+                    // at most 1.25 of the largest of the five, and it has no more points over 0.01 of the radius apart than the worst of them
+                    // and 3; with one stroke none at all.
+                    const float edge = 2.4f / 220.0f; // (sheet)
+                    const auto apart = [](const std::vector<float>& d) { return size_t(std::count_if(d.begin(), d.end(), [](float x) { return x > 0.01f * kRadius; })); };
+                    const size_t ours = apart(off);
+                    float theirWorst = 0.0f;
+                    size_t theirs = 0;
+                    for (int play = 0; play < 5; ++play) {
+                        const std::vector<glm::vec3> again = tendrils(start, strokes, sym, false, focal, option == 2, 1e-4f * edge, play);
+                        std::vector<float> own;
+                        for (size_t v = 0; v < dabs.size(); ++v)
+                            if (dabs[v] != start.positions[v] || list[v] != start.positions[v]) own.push_back(glm::distance(dabs[v], again[v]));
+                        theirs = std::max(theirs, apart(own));
+                        theirWorst = std::max(theirWorst, spreadOf(own).worst);
+                    }
+                    std::printf("  %-5s %2d strokes, focal %+.1f, %-6s %6zu points: list off the dabs %.1e / %.1e / %.1e radii, %6zu over .01 | the dabs off themselves, five plays: worst %.1e, %zu over .01\n", fold > 0.0f ? "folds" : "flat", count, focal,
+                                option == 0 ? "" : option == 1 ? "X" : "mask", off.size(), a.median, a.p99, a.worst, ours, theirWorst, theirs);
                     CHECK(off.size() > 500);
-                    CHECK(a.p99 < 1e-4f && a.worst <= std::max(1e-3f, 2.0f * b.worst));
+                    CHECK(a.p99 < 1e-4f && a.worst <= std::max(1e-3f, 1.25f * theirWorst));
+                    CHECK(count == 1 ? ours == 0 : ours <= theirs + 3);
                 }
     }
     // The derivative a point carries: against points a hair beside it.
