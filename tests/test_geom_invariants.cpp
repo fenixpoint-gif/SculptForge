@@ -810,6 +810,14 @@ size_t foldedPairs(const Mesh& m) {
     // A fixed mesh (#204): the filed session's crossing then its long pull fold nothing at Size 190 (the report's brush: 3,316
     // triangles folded on 0.16) or Size 100 (3,986); the trail is refined as it stretches, and only there.
     addTest("tendril_fixed_mesh_refines", [] {
+        { // (the long pull alone, at the report's size: #204)
+            Document d = denseSphere();
+            const std::vector<glm::vec3> start = d.mesh.positions;
+            replayStrokes(d, nullptr, BrushType::Tendril, loadStrokeFixture("tendril_long"));
+            const size_t folded = foldedFaces(start, d.mesh);
+            std::printf("  tendril_long alone: %zu triangles folded, %zu triangles\n", folded, d.mesh.triangleCount());
+            expect(folded == 0, "Tendril: %zu triangles folded in tendril_long alone", folded);
+        }
         for (const float radius : {0.1901f, 0.1f}) {
             Document d = denseSphere();
             const size_t start = d.mesh.triangleCount();
