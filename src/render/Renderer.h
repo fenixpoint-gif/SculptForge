@@ -19,11 +19,13 @@
 #include "core/ScreenSculpt.h"
 #include "render/Ghost.h"
 #include "render/Occlusion.h"
+#include "render/ProgramMaking.h"
 #include "render/ScreenStroke.h"
 #include "render/StillRender.h"
 
 #include <chrono>
 #include <atomic>
+#include <map>
 #include <set>
 #include <cstdint>
 #include <cstdlib>
@@ -382,8 +384,15 @@ public:
     void setPictureWanted(bool on) { pictureWanted_ = on; }
     // The shown model takes such strokes: their programs are made while the view rests (RendererAhead.cpp). pictureProgramsReady: all of them are, for
     // the Part as it was last drawn; a press before that would wait for them.
-    void setPictureAhead(bool on) { pictureAhead_ = on; }
+    // `soon`: the next one may be: their programs go to the driver with the first frame of the app, whatever is shown.
+    void setPictureAhead(bool on, bool soon) { pictureAhead_ = on, aheadSoon_ = soon; }
     bool pictureProgramsReady() const { return aheadPicture_; }
+    // While a stroke is on its way to the mesh or the card the frames go on: with `on`, a view drawn in full is not drawn again until something in it
+    // changes; its resolved picture is shown (viewStands). The first frame that differs in anything draws it.
+    void setViewMayStand(bool on) { viewMayStand_ = on; }
+    size_t viewStood() const { return viewStood_; }           // frames that showed it, since the start
+    size_t viewDrawnWaiting() const { return viewDrawnWaiting_; } // ... and those that had to draw it, coarse ones too
+    size_t viewStoodWrong() const { return viewStoodWrong_; } // SF_VIEW_STANDS=check: of those, the ones a drawn view was not the same as, to the bit
     bool holdPicture(const Camera& camera, std::vector<float>& depth, int& w, int& h, glm::mat4& view, glm::mat4& proj, bool facts = false,
                      std::vector<uint8_t>* takes = nullptr, uint64_t scene = 0);
     // The same work done while the view rests, a step each call: true: nothing more to do for now. holdPicture with `facts`, the same `scene` (0: not known) and
@@ -646,6 +655,9 @@ public:
     // The last frame was the one full frame a resting preview tries (Clusters.h: StillRate): its GPU time is wanted now.
     // Told once: a frame without the 3D view after it is no try.
     bool takeFullTry() { return std::exchange(fullTry_, false); }
+    // Told once: the view's meshes were drawn since the last call. Not so in a frame that shows the picture a stroke is painted on: it says
+    // nothing of what the model costs (lastDrawnTriangles() is still the frame's before it).
+    bool takeViewDrawn() { return std::exchange(viewDrawn_, false); }
     void setTriangleRate(double millionsPerSecond) { triangleRateM_ = millionsPerSecond; } // (calibration; 0 = unknown)
     void setStroking(bool on) { stroking_ = on; } // a stroke runs: sync leaves the edited clusters' levels until it ends
     // The last syncScene left motion proxies to build (a few milliseconds of them a frame; the rest draw in full).
@@ -984,6 +996,18 @@ private:
     bool finishAhead(const Camera& camera); // from Taken to Asked
     bool takeAhead(const Camera& camera, uint64_t scene, std::vector<float>& depth);
     bool steady_ = false; // the last frame was as the one before
+    struct ViewDrawn; // everything the last full view was drawn from
+    std::shared_ptr<const ViewDrawn> viewAsDrawn_;
+    bool captureShown(const RenderSettings& settings) const { return settings.showSplats && splatCount_ > 0; } // (such a view never stands)
+    bool viewMayStand_ = false, viewOccluded_ = false; // viewOccluded_: occlusionDrawn_ of the kept one
+    size_t viewStood_ = 0, viewStoodWrong_ = 0, viewDrawnWaiting_ = 0;
+    uint64_t waitingSets_ = 0; // calls of setWaiting(): one that takes the strokes away sends nothing
+    uint64_t sentUnseen_ = 0; // of gl::bufferUploads(): a landing's shares, drawn by nothing before the swap
+    ViewDrawn viewNow(const Camera& camera, const glm::ivec4& window, const Viewport& viewport, int samples, float scale, const RenderSettings& settings) const;
+    uint64_t slotsNow() const;
+    bool viewStands(const Camera& camera, const glm::ivec4& window, const Viewport& viewport, int samples, float scale, const RenderSettings& settings) const;
+    void keepViewDrawn(const Camera& camera, const glm::ivec4& window, const Viewport& viewport, int samples, float scale, const RenderSettings& settings);
+    std::vector<uint8_t> resolvedView() const;
     bool wasAhead_ = false, viewSpoiled_ = false; // viewSpoiled_: the view's target was drawn into since the last frame
     bool pictureWanted_ = false, pictureHeld_ = false;
     ScreenSculpt::Waiting waiting_;
@@ -1011,6 +1035,13 @@ private:
     static int aheadKey(const AheadStep& a);
     int drawnSamples() const { return std::max(viewSamples_, 1); } // (not asked of the driver, each frame: that waits for its thread)
     bool aheadMay(const RenderSettings& settings) const;
+    bool aheadOpens(const MeshSlot& s, const RenderSettings& settings) const; // the frame that first shows a heavy model: somebody waits for it anyway
+    void aheadHand(const RenderSettings& settings);
+    void handMesh(int features);
+    bool meshHanded(int features) const;
+    std::map<int, ProgramMaking> handed_; // by meshProgramKey: with the driver, not asked for yet
+    std::set<int> aheadHanded_;           // the looks aheadHand has seen to
+    std::chrono::steady_clock::time_point strokeAt_{}; // when a stroke was last down
     void aheadTook(const AheadStep& a, double ms);
     void aheadUsed(int features);
     void aheadOfStroke(const MeshSlot& s, int features, const RenderSettings& settings, const std::function<void(const MeshProgram*)>& use);
@@ -1018,7 +1049,7 @@ private:
     static bool makeAheadTarget(AheadTarget& t, int target);
     static void dropAheadTarget(AheadTarget& t);
     std::set<int> aheadDone_;
-    bool pictureAhead_ = false, aheadWanted_ = false, aheadPicture_ = false;
+    bool pictureAhead_ = false, aheadSoon_ = false, aheadWaits_ = false, aheadShown_ = false, aheadWanted_ = false, aheadPicture_ = false;
     double aheadSpent_ = 0.0, aheadCarried_ = 0.0; // ms this frame, and the part of it before draw()
     int aheadLate_ = 0;
     bool drawFacts();
@@ -1161,6 +1192,7 @@ private:
     bool forceBackfaces_ = false; // this frame: RenderSettings::backfaceCulling (#68), back faces never drawn
     std::vector<uint32_t> cullScratch_;
     size_t lastDrawn_ = 0;
+    bool viewDrawn_ = false; // (takeViewDrawn)
     // The frame draw() is drawing: matrices, the view's rectangle (x, y, w, h) and its culling.
     glm::mat4 frameView_{1.0f}, frameProj_{1.0f};
     glm::vec4 frameViewport_{0.0f};

@@ -1710,28 +1710,6 @@ constexpr GLint kWaitUnit = 16; // (the strokes that wait for the mesh, kWaitSH:
 constexpr GLenum kTexture8 = 0x84C8, kTexture9 = 0x84C9, kTexture10 = 0x84CA, kTexture11 = 0x84CB;
 constexpr GLenum kRgba16f = 0x881A, kRgb16f = 0x881B, kRg16f = 0x822F, kRg = 0x8227, kRepeat = 0x2901, kMaxLevel = 0x813D;
 
-GLuint compile(GLenum type, const char* src, std::string& error, const char* prefix = nullptr) {
-    GLuint s = gl::CreateShader(type);
-    if (!s) { // (0 with no GL error to read: this thread has no current context, or the driver is out of objects)
-        error = "Shader compile error: no current OpenGL context (the graphics driver gave no shader object)";
-        return 0;
-    }
-    const char* sources[2] = {prefix, src};
-    if (prefix) gl::ShaderSource(s, 2, sources, nullptr);
-    else gl::ShaderSource(s, 1, &src, nullptr);
-    gl::CompileShader(s);
-    GLint ok = 0;
-    gl::GetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[2048] = {};
-        gl::GetShaderInfoLog(s, sizeof log - 1, nullptr, log);
-        error = std::string("Shader compile error: ") + (*log ? log : "(empty driver log)");
-        gl::DeleteShader(s);
-        return 0;
-    }
-    return s;
-}
-
 // Renderer::keepPrograms: every program linked, by its sources, kept for the next Renderer in the same GL context.
 bool g_keepPrograms = false;
 std::unordered_map<std::string, GLuint> g_keptPrograms;
@@ -1740,14 +1718,18 @@ std::vector<GLuint> g_keptLitSpheres; // the built-in lit spheres' textures
 std::vector<char> g_keptLitSpheresFilled; // and which of them hold their pixels
 constexpr int kLitSphereSize = 256;
 
-GLuint linkNew(const char* vs, const char* fs, std::string& error, const char* fsPrefix, const char* gs);
+std::string programText(const char* vs, const char* fs, const char* fsPrefix, const char* gs) {
+    return std::string(vs) + '\x1f' + (fsPrefix ? fsPrefix : "") + '\x1f' + fs + '\x1f' + (gs ? gs : "");
+}
 
 // `fsPrefix` goes before the fragment source (the #version line and defines); `gs` is an optional geometry shader.
 GLuint link(const char* vs, const char* fs, std::string& error, const char* fsPrefix = nullptr, const char* gs = nullptr) {
-    if (!g_keepPrograms) return linkNew(vs, fs, error, fsPrefix, gs);
-    std::string key = std::string(vs) + '\x1f' + (fsPrefix ? fsPrefix : "") + '\x1f' + fs + '\x1f' + (gs ? gs : "");
+    ProgramMaking m;
+    if (!g_keepPrograms) return m = handProgram(vs, fs, fsPrefix, gs), takeProgram(m, error);
+    std::string key = programText(vs, fs, fsPrefix, gs);
     if (const auto it = g_keptPrograms.find(key); it != g_keptPrograms.end()) return it->second;
-    const GLuint p = linkNew(vs, fs, error, fsPrefix, gs);
+    m = handProgram(vs, fs, fsPrefix, gs);
+    const GLuint p = takeProgram(m, error);
     if (p) g_keptPrograms.emplace(std::move(key), p);
     return p;
 }
@@ -1758,40 +1740,6 @@ void deleteProgram(GLuint p) {
         for (const auto& [key, kept] : g_keptPrograms)
             if (kept == p) return;
     gl::DeleteProgram(p);
-}
-
-GLuint linkNew(const char* vs, const char* fs, std::string& error, const char* fsPrefix, const char* gs) {
-    GLuint v = compile(GL_VERTEX_SHADER, vs, error);
-    if (!v) return 0;
-    GLuint f = compile(GL_FRAGMENT_SHADER, fs, error, fsPrefix);
-    if (!f) {
-        gl::DeleteShader(v);
-        return 0;
-    }
-    GLuint g = gs ? compile(GL_GEOMETRY_SHADER, gs, error) : 0;
-    if (gs && !g) {
-        gl::DeleteShader(v);
-        gl::DeleteShader(f);
-        return 0;
-    }
-    GLuint p = gl::CreateProgram();
-    gl::AttachShader(p, v);
-    gl::AttachShader(p, f);
-    if (g) gl::AttachShader(p, g);
-    gl::LinkProgram(p);
-    gl::DeleteShader(v);
-    gl::DeleteShader(f);
-    if (g) gl::DeleteShader(g);
-    GLint ok = 0;
-    gl::GetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        char log[2048] = {};
-        gl::GetProgramInfoLog(p, sizeof log - 1, nullptr, log);
-        error = std::string("Shader link error: ") + (*log ? log : "(empty driver log)");
-        gl::DeleteProgram(p);
-        return 0;
-    }
-    return p;
 }
 
 } // namespace
@@ -1940,6 +1888,29 @@ bool Renderer::init(std::string& error) {
     return true;
 }
 
+namespace {
+struct MeshTexts { std::string vs, fs, gs; };
+MeshTexts meshTexts(int features, bool micro, bool ghost, bool textured) {
+    const std::string prefix = "#version 330 core\n" + Renderer::meshProgramDefines(features);
+    return {prefix + (micro ? microVertexShaderSource() : (ghost ? std::string(kDabSH) + kWaitSH : std::string()) + std::string(kMeshVS)), prefix + kMeshFS, textured ? prefix + kMeshGS : std::string()};
+}
+} // namespace
+
+// To the driver now, nothing asked back; meshProgram takes it.
+void Renderer::handMesh(int features) {
+    features = meshProgramKey(features);
+    if (programs_[features].id || programs_[features].failed || handed_.contains(features)) return;
+    const MeshTexts t = meshTexts(features, features & kMicro, features & kGhost, features & kTextured);
+    const char* gs = t.gs.empty() ? nullptr : t.gs.c_str();
+    if (g_keepPrograms && g_keptPrograms.contains(programText(t.vs.c_str(), t.fs.c_str(), nullptr, gs))) return; // (linked already)
+    handed_.emplace(features, handProgram(t.vs.c_str(), t.fs.c_str(), nullptr, gs));
+}
+
+bool Renderer::meshHanded(int features) const { // the driver is done with it, or it was never handed over
+    const auto it = handed_.find(meshProgramKey(features));
+    return it == handed_.end() || programDone(it->second);
+}
+
 const Renderer::MeshProgram* Renderer::meshProgram(int features) {
     features = meshProgramKey(features);
     MeshProgram& p = programs_[features];
@@ -1949,10 +1920,14 @@ const Renderer::MeshProgram* Renderer::meshProgram(int features) {
         return next == features ? nullptr : meshProgram(next);
     };
     if (p.failed) return simpler(); // (not every frame again)
-    const std::string prefix = "#version 330 core\n" + meshProgramDefines(features);
-    const std::string vs = prefix + ((features & kMicro) ? microVertexShaderSource() : ((features & kGhost) ? std::string(kDabSH) + kWaitSH : std::string()) + std::string(kMeshVS)), fs = prefix + kMeshFS,
-                      gs = prefix + kMeshGS;
-    p.id = link(vs.c_str(), fs.c_str(), programError_, nullptr, (features & kTextured) ? gs.c_str() : nullptr);
+    const MeshTexts t = meshTexts(features, features & kMicro, features & kGhost, features & kTextured);
+    const char* gs = t.gs.empty() ? nullptr : t.gs.c_str();
+    if (auto handed = handed_.extract(features)) {
+        p.id = takeProgram(handed.mapped(), programError_);
+        if (p.id && g_keepPrograms) g_keptPrograms.emplace(programText(t.vs.c_str(), t.fs.c_str(), nullptr, gs), p.id);
+    } else {
+        p.id = link(t.vs.c_str(), t.fs.c_str(), programError_, nullptr, gs);
+    }
     if (!p.id) {
         // A mesh variant the driver won't build (a mobile GLSL compiler's limit, say) used to leave the mesh undrawn
         // with nothing in the log; now it says so once and the next simpler variant draws.
@@ -2406,6 +2381,8 @@ void Renderer::shutdown() {
     gl::DeleteBuffers(1, &dummyUintBufferData_);
     gl::DeleteTextures(1, &dummyUintBufferTexture_);
     gl::DeleteTextures(1, &dummyUv2D_);
+    for (auto& [key, m] : handed_) dropProgram(m);
+    handed_.clear();
     for (MeshProgram& p : programs_) {
         deleteProgram(p.id);
         p = MeshProgram();
@@ -4848,6 +4825,7 @@ void Renderer::applyOcclusion(GLuint drawFbo, GLuint resolveFbo, int width, int 
 bool Renderer::holdPicture(const Camera& camera, std::vector<float>& depth, int& w, int& h, glm::mat4& view, glm::mat4& proj, bool facts,
                            std::vector<uint8_t>* takes, uint64_t scene) {
     pictureHeld_ = wasAhead_ = false;
+    viewAsDrawn_.reset();
     if (takes) takes->clear();
     if (facts && !takes && takeAhead(camera, scene, depth)) {
         w = pictureRect_.z, h = pictureRect_.w, view = pictureView_ = frameView_, proj = pictureProj_ = frameProj_;
@@ -5054,6 +5032,7 @@ void Renderer::pictureUnpass() {
     if (!split && !occlusion_.keep(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {}, pictureHeldWhy_ = "keep() refused"; // (held as it is)
     else if (!occlusion_.unkept(viewResolveFbo_, viewW_, viewH_)) pictureOcclusion_ = {}, pictureHeldWhy_ = "unkept() refused";
     pictureDirty_ = true, pictureShowing_ = false;
+    viewAsDrawn_.reset(); // (the view target has lost its shadows: it does not stand)
 }
 
 GLuint Renderer::pictureShadowed() {
@@ -5074,7 +5053,6 @@ GLuint Renderer::pictureShadowed() {
 
 int Renderer::drawView(const Camera& camera, int width, int height, const RenderSettings& settings, const Viewport& viewport,
                        int samples) {
-    occlusionDrawn_ = false;
     GLint maxSamples = 1;
     gl::GetIntegerv(GL_MAX_SAMPLES, &maxSamples);
     samples = std::clamp(samples, 1, std::max(1, int(maxSamples)));
@@ -5082,6 +5060,35 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
     // Resolution scale (#80): the view drawn into a smaller target and scaled up into the window.
     const float scale = std::clamp(settings.resolutionScale, 0.25f, 1.0f);
     const bool pane = viewport.multi && viewport.w > 0 && viewport.h > 0; // one pane of a split view (RenderViewport)
+    const auto showResolved = [&](GLuint from) { // the view target's picture (or the shadowed copy of it) into the window, as the frame that made it did
+        if (pictureSurround_.w > 0.0f) { // the window around a view drawn smaller, as the scaled view leaves it
+            gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+            gl::Disable(GL_SCISSOR_TEST);
+            gl::Viewport(0, 0, width, height);
+            gl::ClearColor(pictureSurround_.x, pictureSurround_.y, pictureSurround_.z, 1.0f);
+            gl::Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        }
+        gl::BindFramebuffer(GL_READ_FRAMEBUFFER, from);
+        gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        gl::BlitFramebuffer(pictureSource_.x, pictureSource_.y, pictureSource_.x + pictureSource_.z, pictureSource_.y + pictureSource_.w,
+                            pictureTo_.x, pictureTo_.y, pictureTo_.x + pictureTo_.z, pictureTo_.y + pictureTo_.w, GL_COLOR_BUFFER_BIT,
+                            scale < 0.999f ? GL_LINEAR : GL_NEAREST);
+        gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+    };
+    const glm::ivec4 window(width, height, pane, settings.unlit);
+    std::vector<uint8_t> stood; // (SF_VIEW_STANDS=check)
+    if (!pictureHeld_ && !viewport.multi && viewStands(camera, window, viewport, samples, scale, settings)) {
+        ++viewStood_;
+        static const bool check = [] { const char* v = std::getenv("SF_VIEW_STANDS"); return v && (std::string_view(v) == "check" || std::string_view(v) == "blind"); }();
+        if (!check) {
+            occlusionDrawn_ = viewOccluded_;
+            showResolved(viewResolveFbo_);
+            return pictureFrom_.z;
+        }
+        stood = resolvedView();
+    }
+    viewAsDrawn_.reset();
+    occlusionDrawn_ = false;
     // A picture that stands (holdPicture) is shown instead of the scene. In a split view it has both panes: the other one
     // stays as it was until the picture is dropped.
     if (pictureHeld_) {
@@ -5105,19 +5112,7 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
             camera.projection() == pictureProj_ && viewResolveFbo_ && glm::ivec2(viewW_, viewH_) == glm::ivec2(pictureFrom_) && sameLook(pictureSettings_, settings) &&
             picture_.draw(viewResolveFbo_, pictureProj_, pictureLook_, settings.unlit)) {
             const GLuint shadowed = pictureShadowed();
-            if (pictureSurround_.w > 0.0f) { // the window around a view drawn smaller, as the scaled view leaves it
-                gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
-                gl::Disable(GL_SCISSOR_TEST);
-                gl::Viewport(0, 0, width, height);
-                gl::ClearColor(pictureSurround_.x, pictureSurround_.y, pictureSurround_.z, 1.0f);
-                gl::Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            }
-            gl::BindFramebuffer(GL_READ_FRAMEBUFFER, shadowed ? shadowed : viewResolveFbo_);
-            gl::BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-            gl::BlitFramebuffer(pictureSource_.x, pictureSource_.y, pictureSource_.x + pictureSource_.z, pictureSource_.y + pictureSource_.w,
-                                pictureTo_.x, pictureTo_.y, pictureTo_.x + pictureTo_.z, pictureTo_.y + pictureTo_.w, GL_COLOR_BUFFER_BIT,
-                                scale < 0.999f ? GL_LINEAR : GL_NEAREST);
-            gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+            showResolved(shadowed ? shadowed : viewResolveFbo_);
             screenStrokeDrawn_ = true;
             return pictureFrom_.z;
         }
@@ -5125,6 +5120,7 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
     }
     if (!viewport.secondary) aheadOfPicture(settings);
     pictureFrom_ = glm::ivec3(0);
+    viewDrawnWaiting_ += viewMayStand_ && stood.empty();
     // The view target as this frame left it, for holdPicture: what of it goes where in the window.
     const auto keepForPicture = [&](int w, int h, const glm::ivec4& source, const glm::ivec4& to, const glm::vec4& surround, const Viewport& as) {
         if (!pictureWanted_ || viewport.secondary) return;
@@ -5140,6 +5136,8 @@ int Renderer::drawView(const Camera& camera, int width, int height, const Render
         pictureOcclusion_ = pictureShadowsAnew_ && occlusionDrawn_ && (!pane || (!cameraMoved_ && occlusion_.keep(viewResolveFbo_, w, h))) ? frameOcclusion_ : OcclusionParams{};
         pictureHeldWhy_ = !pictureShadowsAnew_ ? pictureWhyNot_ : !occlusionDrawn_ ? pictureWithout_ : "split view: keep() refused while the view moved";
         viewSpoiled_ = false;
+        if (!viewport.multi) keepViewDrawn(camera, window, viewport, samples, scale, settings);
+        if (!stood.empty() && stood != resolvedView()) ++viewStoodWrong_, SDL_Log("view: WRONG: the one that stands is not the one drawn now");
     };
     if (scale < 0.999f && !directView_ && !scaleFailed_ && pane) {
         // Split view: the pane drawn smaller in its own corner of the frame-size target (the same target every pane
@@ -5414,7 +5412,7 @@ void Renderer::drawReferences(bool behind, const glm::mat4& view, const glm::mat
 void Renderer::draw(const Camera& camera, int targetWidth, int targetHeight, const RenderSettings& settings,
                     const Viewport& viewport) {
     drawnTwice_ += waitingOnMesh_ > 0 && !spreading();
-    if (!thumbnailPass_) aheadWanted_ = false, aheadSpent_ = std::exchange(aheadCarried_, 0.0); // (RendererAhead.cpp)
+    if (!thumbnailPass_) aheadWanted_ = false, aheadSpent_ = std::exchange(aheadCarried_, 0.0), aheadHand(settings); // (RendererAhead.cpp)
     if (!settings.motionProxy) lodBudget_ = triangleBudget(settings); // (sync builds coarse levels of meshes over it)
     // SF_FRAME_LOG=ms (App.cpp): a draw slower than that says where its time went (lit spheres, environment, Parts).
     static const double drawLogMs = std::getenv("SF_FRAME_LOG") ? std::atof(std::getenv("SF_FRAME_LOG")) : -1.0;
@@ -5530,6 +5528,7 @@ void Renderer::draw(const Camera& camera, int targetWidth, int targetHeight, con
     previewOnly_ = stillWanted_ = false;
     viewPass_ = !aside_ && !settings.fullDetail; // (a thumbnail or an offline frame says nothing of the view)
     if (viewPass_) {
+        viewDrawn_ = true;
         viewCoarse_ = false;
         StillRate& rate = previewWaits_ && waitRate_.any > 0.0 ? waitRate_ : stillRate_;
         const bool wanted = !settings.motionProxy && !settings.stroking &&
@@ -6277,7 +6276,9 @@ void Renderer::drawMicro(const MeshSlot& s, bool active, bool flat, int litspher
     std::vector<AheadStep> needs;
     if (!factsPass_ && !thumbnailPass_ && !settings.fullDetail) needs = strokeNeeds(s, features, drawnSamples());
     if (lives && !needs.empty()) aheadUsed(features | kLive);
-    const bool wanted = !lives && !needs.empty(), warms = wanted && aheadMay(settings);
+    if (!needs.empty() && !aheadWaits_) handMesh(features | kLive);
+    const bool wanted = !lives && !needs.empty(), opens = aheadOpens(s, settings), warms = wanted && (opens || (aheadMay(settings) && meshHanded(features | kLive)));
+    if (!factsPass_ && !thumbnailPass_) ++s.strokeFrames;
     const auto warmStart = std::chrono::steady_clock::now();
     const MeshProgram* live = lives || warms ? meshProgram(features | kLive) : nullptr;
     if (live == p) live = nullptr; // (the driver won't have it: the stored shading, late)
@@ -6752,6 +6753,7 @@ bool Renderer::setGrab(uint32_t id, const GrabField& field) {
 void Renderer::setWaiting(uint32_t id, const ScreenSculpt::Waiting& w, size_t onMesh) {
     waitingOnMesh_ = onMesh;
     waitId_ = id, waitSlow_ = 0;
+    ++waitingSets_;
     waiting_ = w;
     if (w.data.empty()) return;
     if (const GLint most = gl::maxTextureBufferTexels(); most < 0 || w.data.size() > size_t(most)) { // (cut off, the shader would read noughts for dabs)
@@ -7245,6 +7247,11 @@ bool Renderer::spreadCells(size_t vertices) {
 
 bool Renderer::spreadShare(size_t vertices) {
     SF_SPAN("spread: a share");
+    struct Unseen { // (nothing draws from a share before the swap: a view that stands may go on standing)
+        uint64_t& sum;
+        const uint64_t before = gl::bufferUploads();
+        ~Unseen() { sum += gl::bufferUploads() - before; }
+    } unseen{sentUnseen_};
     Spread& sp = spread_;
     const double t0 = steadyMs();
     if (sp.made >= sp.up.packed) return spreadCells(vertices);
