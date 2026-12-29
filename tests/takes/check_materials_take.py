@@ -91,6 +91,23 @@ def off(prefix):  # (the share of the change that is wrong, how many pixels chan
     return wrong / max(change, 1), pixels, change / max(3 * pixels, 1)
 
 
+def stray(prefix):  # pixels more than 12 away from all the stroke changes, where the picture is not the mesh: none may be (a shadow worked out from a wrong depth)
+    before, picture, mesh = (png(prefix + s)[3] for s in ("-before.png", "-picture.png", "-mesh.png"))
+    w, h, n, _ = png(prefix + "-mesh.png")
+
+    def differs(p, q, x, y, by):
+        return max(abs(p[y][x * n + k] - q[y][x * n + k]) for k in range(3)) > by
+
+    bad = []
+    for y in range(h):
+        if picture[y] == mesh[y]:
+            continue
+        for x in range(w):
+            if differs(picture, mesh, x, y, 6) and not any(differs(mesh, before, u, v, 2) for v in range(max(y - 12, 0), min(y + 13, h)) for u in range(max(x - 12, 0), min(x + 13, w))):
+                bad.append((x, y))
+    return bad
+
+
 def main():
     shutil.rmtree(root, ignore_errors=True)
     user = os.path.join(root, "user")
@@ -136,6 +153,9 @@ def main():
             fails.append(f"{name}: {e}")
             continue
         print(f"MATERIAL {name:14s} wrong {100 * share:5.1f} % of the change, {pixels} pixels, changed by {change:.1f} of 255")
+        away = stray(os.path.join(root, f"shot-{k}")) if SHADOWS else []
+        if away:
+            fails.append(f"{name}: {len(away)} pixels the stroke does not reach differ from the mesh, first at {away[0]}")
         if plain is None:
             plain = share
         if pixels < 500 or share > (0.10 if SHADOWS else min(1.5 * plain + 0.02, 0.15)):

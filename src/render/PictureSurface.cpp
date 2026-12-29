@@ -217,7 +217,9 @@ void main() {
         if (far - near > uPixel * uStep) drawn = false;
     }
     gl_Position = drawn ? uSee * vec4(here.xyz, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
-    if (uPoints && drawn) gl_Position.z = mix(gl_Position.w, gl_Position.z, 2e-4); // (behind every triangle: a point is drawn at its pixel's middle, on a steep side it would stand in front)
+    // Depth: the triangles in the near half of the range, each point alone in the far half, behind every triangle (a point is drawn at its pixel's middle, on a steep
+    // side it would stand in front). Both keep their own depth, which the shadows read back (Occlusion.cpp, drawnAt()).
+    if (drawn) gl_Position.z = 0.5 * gl_Position.z + (uPoints ? 0.5 : -0.5) * gl_Position.w;
     gl_PointSize = 1.0;
 }
 )";

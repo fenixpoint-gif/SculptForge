@@ -225,13 +225,18 @@ uniform int uUse, uHasBehind;
 uniform vec4 uBack;  // the projection's way back from a depth to view z: the inverse's third and fourth rows, at the middle of the view
 uniform float uAway; // view units a point must have gone in depth to count: half a pixel's width at the model
 float zOf(float d) { float n = d * 2.0 - 1.0; return (uBack.x * n + uBack.y) / (uBack.z * n + uBack.w); }
+// The card's picture holds its triangles' depths in the near half of the range, its lone points' in the far half (PictureSurface.cpp).
+float drawnAt(ivec2 p) {
+    float d = texelFetch(uDrawnDepth, p, 0).r;
+    return d <= 0.5 ? 2.0 * d : 2.0 * d - 1.0;
+}
 // A move covers an area: every one of the 3 x 3 pixels round a moved one is drawn elsewhere than it was. What is one or two pixels wide is an edge,
 // where the view's samples and the picture's pixel middle fall on different sides.
 bool area(ivec2 p) {
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
             ivec2 q = clamp(p + ivec2(x, y), ivec2(0), textureSize(uHeld, 0) - 1);
-            if (texelFetch(uDrawn, q, 0).a <= 0.7 || abs(zOf(texelFetch(uDrawnDepth, q, 0).r) - zOf(texelFetch(uHeld, q, 0).r)) <= uAway) return false;
+            if (texelFetch(uDrawn, q, 0).a <= 0.7 || abs(zOf(drawnAt(q)) - zOf(texelFetch(uHeld, q, 0).r)) <= uAway) return false;
         }
     return true;
 }
@@ -240,7 +245,7 @@ void main() {
     float d = texelFetch(uTaken, p, 0).r;
     // Only where the picture's own depth says the point has gone elsewhere: at an edge its depth (the pixel's middle) is not the view's (a sample's).
     if (uUse == 1 && area(p)) {
-        d = texelFetch(uDrawnDepth, p, 0).r;
+        d = drawnAt(p);
         if (uHasBehind == 1) d = min(d, texelFetch(uBehind, p, 0).r);
     }
     gl_FragDepth = d;
