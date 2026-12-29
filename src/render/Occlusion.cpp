@@ -70,6 +70,15 @@ vec3 takenNormal(ivec2 p) {
     n = dot(n, n) > 1e-30 ? normalize(n) : toEye;
     return dot(n, toEye) < 0.0 ? -n : n;
 }
+// Has this pixel's depth, or one of the four its normal is made from, been drawn anew? (Where none has, the two normals are not compared:
+// what no dab has touched stays the same to the bit.)
+bool drawnAnew(ivec2 p) {
+    const int K = 3;
+    ivec2 to[5] = ivec2[5](p, p + ivec2(K, 0), p - ivec2(K, 0), p + ivec2(0, K), p - ivec2(0, K));
+    for (int i = 0; i < 5; ++i)
+        if (abs(depthAt(to[i]) - texelFetch(uTaken, clamp(to[i], ivec2(0), ivec2(uFull) - 1), 0).r) > 1e-7) return true;
+    return false;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy) * 2;
     float d = depthAt(p);
@@ -118,8 +127,9 @@ void main() {
     // (the mesh's own smooth normal, not the faceted one from the depth: a low-poly mesh shades smooth, and its facets
     // would otherwise stripe the shadow's edge along a grazing light)
     float facing = texelFetch(uColor, p, 0).a * 2.0 - 1.0;
-    // (a point that has moved: its colour's facing is of where it was, and turns by as much as the depths' normal has)
-    if (uMoved == 1 && abs(d - texelFetch(uTaken, p, 0).r) > 1e-5) facing = clamp(facing + dot(n - takenNormal(p), uLight), -1.0, 1.0);
+    // (where the surface has been drawn anew: the colour's facing is of how it was, and turns by as much as the depths' normal has. Also where
+    // only its slope has changed: at the foot of a stroke's flank the depth stays and the facing does not)
+    if (uMoved == 1 && drawnAnew(p)) facing = clamp(facing + dot(n - takenNormal(p), uLight), -1.0, 1.0);
     if (uShadows == 1 && facing > -0.25) {
         // A cone around the light, wider with Softness: the penumbra. Three rays a pixel, a third of a turn apart in the
         // cone (each pixel's set turned by its noise), so the edge is a smooth gradient after the blur, not grain.
