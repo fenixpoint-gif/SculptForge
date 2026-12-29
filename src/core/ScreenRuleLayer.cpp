@@ -25,6 +25,7 @@ struct Layer final : ScreenSculpt::Rule {
         out[7].x = kPartLayer;
         return true;
     }
+    float inAll(const ScreenSculpt::OnMesh& d) const override { return 0.08f * d.kernel.s * d.kernel.r; } // (the height: no point ever goes past it)
     glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override {
         const PlaneKernel& k = d.kernel;
         const float f = brushFalloff(glm::length(p.x - k.center), k.r, k.focal);

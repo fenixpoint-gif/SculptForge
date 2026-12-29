@@ -273,6 +273,9 @@ public:
         // ... or this in place of `goes`, with says() (a brush that goes toward a place of each point's own): the most any point goes by dab d, in the mesh's units. `gone`:
         // the farthest any point under it can have gone since the stroke began.
         virtual float most(const OnMesh& d, [[maybe_unused]] float gone) const { return goes * d.kernel.r; }
+        // ... and, where it is so, the farthest any point can ever be from where the STROKE found it, as long as every dab of the stroke says so (below 0: not said).
+        // The pen's ray then widens its boxes no farther than that, however many dabs come.
+        virtual float inAll([[maybe_unused]] const OnMesh& d) const { return -1.0f; }
         bool weighs = false;  // it takes Point::weight itself (one that goes up to a height: a held share of each step would still get there)
         virtual ~Rule() = default;
         // As OnMesh::offset, for a point within reach; the kernel has the plane, the stroke's direction, strength and sign.

@@ -237,6 +237,10 @@ struct MeshRay::State {
     Met<Held> held;
     std::vector<ScreenSculpt::OnMesh> dabs;
     std::vector<float> goes; // most() of each
+    // The farthest a point can be from where the stroke found it (Rule::inAll: the most any dab said; infinity once one doesn't say), the widest dab, and whether a
+    // mirrored dab's image moves the same points (their two ways are summed, and near the plane both notes).
+    float inAll = 0.0f, widest = 0.0f;
+    bool twice = false;
     bool carries = false;                 // a rule reads normals
     bool ruled = false, sheets = false;   // some dab has a rule; some dab met a thin Part
     Met<Corner> pages; // made as they are met: begin() costs next to nothing
@@ -501,6 +505,12 @@ struct MeshRay::State {
             }
             for (; k < end; ++k) widen(c, k);
         }
+        // No farther than the whole stroke can take a point from where it began, which is where the tree's box has it: what both boxes share holds every point.
+        if (std::isfinite(inAll)) {
+            const glm::vec3 lo = tree->nodeBox(n).min, hi = tree->nodeBox(n).max, far = glm::max(glm::abs(lo), glm::abs(hi));
+            const float w = inAll * (twice ? 4.0f : 1.0f) * 1.0001f + 1e-4f * widest + 2e-6f * (std::max({far.x, far.y, far.z}) + widest); // (Layer's way may still turn under 1e-5 r)
+            c.lo = glm::max(c.lo, lo - w), c.hi = glm::min(c.hi, hi + w);
+        }
         c.done = uint32_t(dabs.size());
         return c;
     }
@@ -530,6 +540,9 @@ void MeshRay::add(const ScreenSculpt::OnMesh& dab) {
         if (s_->copy && !dab.alone) gone = std::max(gone, moved(s_->copy->point(dab.kernel.center), dab.reach()));
     }
     s_->dabs.push_back(dab), s_->goes.push_back(most(dab, gone));
+    const float all = dab.rule && !dab.rule->partly && dab.rule->says() ? dab.rule->inAll(dab) : -1.0f;
+    s_->inAll = all < 0.0f ? std::numeric_limits<float>::infinity() : std::max(s_->inAll, all);
+    s_->widest = std::max(s_->widest, dab.kernel.r), s_->twice = s_->twice || (s_->copy && !dab.alone);
     s_->carries = s_->carries || (dab.rule && dab.rule->normals);
     s_->ruled = s_->ruled || dab.rule, s_->sheets = s_->sheets || dab.farBehind > 0.0f || dab.otherFarBehind > 0.0f;
     if (const std::vector<ScreenSculpt::OnMesh>& all = s_->dabs; all.size() % kBlock == 0) {

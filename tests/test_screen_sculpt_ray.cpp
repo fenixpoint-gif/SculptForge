@@ -525,6 +525,70 @@ TEST(mesh_ray_every_brush_with_a_rule_says_how_far_and_keeps_to_it) {
     CHECK(cornersOutside(BrushType::Standard, false, 0.0f, [](ScreenSculpt::OnMesh&) { return std::make_shared<const Aside>(); }) > 0);
 }
 
+// Layer says how far the whole stroke can take a point (Rule::inAll), and the boxes are cut to it: no corner lies outside, and no cast's answer changes by a bit.
+namespace {
+struct Unbounded : ScreenSculpt::Rule { // Layer's own rule that says nothing of the whole stroke
+    const ScreenSculpt::Rule& of;
+    explicit Unbounded(const ScreenSculpt::Rule& r) : of(r) { reach = r.reach, normals = r.normals, remembers = r.remembers, weighs = r.weighs, goes = r.goes, upright = r.upright; }
+    float most(const ScreenSculpt::OnMesh& d, float gone) const override { return of.most(d, gone); }
+    glm::vec3 offset(const ScreenSculpt::OnMesh& d, const ScreenSculpt::Point& p) const override { return of.offset(d, p); }
+};
+struct Dabbing {
+    bool mirrored, alt, waves, onPlane;
+};
+size_t layered(const ScreenSculpt::Rule& rule, const Dabbing& how, std::vector<float>& hits) {
+    static const Mesh start = makeTorus(192, 2.0f);
+    static const BVH tree = [] { BVH t; t.build(start); return t; }();
+    const ScreenSculpt::Weight any = [](uint32_t v) { return float((uint64_t(v) * 0x9E3779B97F4A7C15ull >> 32) % 1001) / 1000.0f; };
+    MeshRay ray;
+    ray.begin(start, tree, any);
+    SymCopy across;
+    across.m[2][2] = -1.0f;
+    if (how.mirrored) ray.mirror(across);
+    size_t middle = 0; // a point on the mirror's plane
+    for (size_t v = 0; v < start.vertexCount(); ++v)
+        if (start.positions[v].x > 0.0f && std::abs(start.positions[v].z) < std::abs(start.positions[middle].z) + (start.positions[middle].x > 0.0f ? 0.0f : 1e9f)) middle = v;
+    hits.clear();
+    for (int k = 0; k < 200; ++k) {
+        const size_t v = how.onPlane ? middle : size_t(k % 40) * 31;
+        DabParams p;
+        p.center = start.positions[v], p.viewDir = -start.normals[v], p.radius = k % 3 ? 0.2f : 0.45f;
+        p.strength = how.waves ? 0.15f + 0.85f * std::abs(std::sin(float(k) * 0.37f)) : 1.0f, p.invert = how.alt && k >= 100;
+        p.strokeDelta = glm::vec3(0.0f, 0.0f, 1.0f);
+        ScreenSculpt::OnMesh d;
+        d.kernel = PlaneKernel::forDab(BrushType::Layer, p, start.normals[v], start.positions[v]);
+        d.rule = &rule;
+        ray.add(d);
+        if (k % 10 != 9) continue;
+        for (int i = -3; i <= 3; ++i) { // (straight down on the dab, a little to each side)
+            const glm::vec3 n = start.normals[v], side = glm::normalize(glm::cross(n, std::abs(n.x) < 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0)));
+            RayHit hit;
+            hits.push_back(ray.cast(p.center + n + side * (0.06f * float(i)), -n, hit) ? hit.t : -1.0f);
+        }
+    }
+    return ray.outside();
+}
+} // namespace
+
+TEST(mesh_ray_layers_bound_of_the_whole_stroke_holds_every_corner_and_changes_no_hit) {
+    const ScreenSculpt::Rule& layer = *ScreenSculpt::ruleOf(BrushType::Layer);
+    const Unbounded unbounded(layer);
+    for (const bool mirrored : {false, true})
+        for (const bool alt : {false, true})
+            for (const bool waves : {false, true})
+                for (const bool onPlane : {false, true}) {
+                    const Dabbing how{mirrored, alt, waves, onPlane};
+                    std::vector<float> cut, whole;
+                    const size_t out = layered(layer, how, cut);
+                    layered(unbounded, how, whole);
+                    size_t differ = 0;
+                    for (size_t i = 0; i < cut.size(); ++i) differ += cut[i] != whole[i];
+                    std::printf("layer%s%s%s%s: %zu corners outside, %zu of %zu casts differ\n", mirrored ? " mirrored" : "", alt ? " alt" : "", waves ? " waving" : "", onPlane ? " on the plane" : "", out, differ, cut.size());
+                    CHECK(out == 0);
+                    CHECK(differ == 0);
+                }
+}
+
 // A brush that takes each point toward a place of its own, or away from it, has no bound in radii: it says how far off those places are, and what a point has gone adds to it.
 TEST(mesh_ray_a_brush_that_goes_toward_a_place_says_how_far_off_it_is) {
     struct Toward : ScreenSculpt::Rule {
