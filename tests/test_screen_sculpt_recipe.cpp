@@ -156,7 +156,7 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
             rule->onPlane(d, ScreenSculpt::Rule::Sample{all, m.positions, m.normals, {}, {}, all.size(), 1, 1});
             for (size_t i = 0; i < m.positions.size(); ++i) {
                 ScreenSculpt::Point at;
-                at.x = m.positions[i], at.from = mesh.positions[i], at.normal = mesh.normals[i], at.index = uint32_t(i);
+                at.x = m.positions[i], at.from = mesh.positions[i], at.normal = rule->normals ? m.normals[i] : mesh.normals[i], at.index = uint32_t(i);
                 if (glm::vec3 by2; d.offset(at, by2)) m.positions[i] += by2;
             }
             m.recomputeAllNormals();
@@ -260,7 +260,8 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     const bool red = std::abs(ours - top) >= 0.08f * top || (floor < 0.3f * top ? apart >= std::max(0.15f * top, 1.25f * floor) : std::abs(rough - 1.0) > 0.05);
     std::printf("  CELL|%s|%.2f|%.0f|%.0f|today %.5f|height %+.1f %%|apart %.1f %%|floor %.1f %%|rough %.3f|%s\n", name, double(folds), double(tilt), double(strength * 100),
                 double(top), double((ours - top) / top * 100), double(apart / top * 100), double(floor / top * 100), rough, red ? "RED" : "ok");
-    if (folds > 0.0f && strength == 0.5f && (std::string(name) == "Splinters" || std::string(name) == "Bolt Head")) { // the two heights, for a picture
+    const std::string cell2 = name;
+    if (folds > 0.0f && tilt > 0.0f && ((strength == 0.5f && (cell2 == "Splinters" || cell2 == "Bolt Head" || cell2 == "Flat Plane" || cell2 == "Hex Armour")) || (strength == 1.0f && cell2 == "Stone Carve"))) { // the two heights, for a picture
         constexpr int w = 240, h = 120;
         for (const auto* field : {&theirs, static_cast<const std::vector<glm::vec3>*>(&way)}) {
             std::vector<float> g(size_t(w * h), 0.0f);
