@@ -27,16 +27,21 @@ struct RecipeRule final : ScreenSculpt::Rule {
             pattern = microPatternTexture(int(r.pattern), r.patternScale, r.patternAmount, 1.0f, SymCopy{});
     }
 
-    // The tip's weight at a place: shape, pattern and alpha (dabRecipeSingle's weights_). `apart`: the points' spacing in the alpha's radii.
-    float weightAt(const PlaneKernel& k, const glm::vec3& x, float apart) const {
+    // The tip's weight at a place, without pattern and alpha: what dabRecipeSingle sums the plane under the dab with.
+    float tipAt(const PlaneKernel& k, const glm::vec3& x) const {
         float t = std::clamp((1.0f - glm::distance(x, k.center) / k.r) / edge, 0.0f, 1.0f);
         if (k.focal != 0.0f) t = std::pow(t, std::exp2(2.0f * std::clamp(k.focal, -1.0f, 1.0f)));
         float w = t * t * (3.0f - 2.0f * t);
         if (exponent != 1.0f) w = std::pow(w, exponent);
-        const bool alpha = shape.shaped();
-        if (alpha && k.focal < 0.0f) w += (1.0f - w) * std::min(-k.focal, 1.0f); // (alphaFalloff's)
+        if (shape.shaped() && k.focal < 0.0f) w += (1.0f - w) * std::min(-k.focal, 1.0f); // (alphaFalloff's)
+        return w;
+    }
+
+    // What a point moves by (dabRecipeSingle's weights_): the tip, pattern and alpha. `apart`: the points' spacing in the alpha's radii.
+    float weightAt(const PlaneKernel& k, const glm::vec3& x, float apart) const {
+        float w = tipAt(k, x);
         if (pattern && w > 0.0f) w *= pattern(x / k.r);
-        if (alpha && w > 0.0f) { // (as the brush on the mesh: the alpha lies on the view's plane, not the surface's)
+        if (shape.shaped() && w > 0.0f) { // (as the brush on the mesh: the alpha lies on the view's plane, not the surface's)
             glm::vec3 up = shape.up - k.viewDir * glm::dot(shape.up, k.viewDir);
             up = glm::length(up) > 1e-6f ? glm::normalize(up) : glm::vec3(0.0f, 1.0f, 0.0f);
             const glm::vec3 right = glm::cross(up, -k.viewDir), o = x - k.center;
@@ -45,7 +50,8 @@ struct RecipeRule final : ScreenSculpt::Rule {
         return w;
     }
 
-    // The plane under a recipe's dab is weighed by its own tip, not by the round falloff (the picture has only the latter).
+    // The plane under a recipe's dab is weighed by its own tip, not by the round falloff (the picture has only the latter), and as on the mesh
+    // without pattern and alpha: with them the plane leans with the stamp on folds.
     void onPlane(ScreenSculpt::OnMesh& d, const Sample& sample) const override {
         PlaneKernel& k = d.kernel;
         if (shape.shaped()) { // as many points under it as the mesh has there
@@ -58,7 +64,7 @@ struct RecipeRule final : ScreenSculpt::Rule {
         double all = 0.0;
         for (size_t i = 0; i < sample.places.size(); ++i) {
             if (recipe.frontFacesOnly && glm::dot(sample.normals[i], k.viewDir) > 0.0f) continue;
-            const float w = weightAt(k, sample.places[i], d.own.x);
+            const float w = tipAt(k, sample.places[i]);
             if (!(w > 0.0f)) continue;
             normal += glm::dvec3(sample.normals[i]) * double(w), center += glm::dvec3(sample.places[i]) * double(w), all += w;
         }

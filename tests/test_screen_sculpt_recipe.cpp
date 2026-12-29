@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <string>
 
 using namespace sf;
@@ -55,11 +56,6 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
             depth[size_t(y) * kSize + size_t(x)] = at.z / at.w * 0.5f + 0.5f;
         }
 
-    Mesh today = mesh;
-    BVH mine;
-    mine.build(today);
-    Sculptor by;
-    CHECK(by.beginStroke(today, "Sculpt"));
     ScreenSculpt pic;
     CHECK(pic.begin(v, depth));
     ScreenAlpha shape;
@@ -71,11 +67,18 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     }
     const auto rule = screenRecipeRule(recipe, &shape);
     CHECK(rule != nullptr);
+    // Today's stroke, its pen moved by `aside`; `each` is told where on the screen every dab went.
+    const auto todays = [&](const glm::vec3& aside, const std::function<void(const glm::vec4&)>& each) {
+    Mesh today = mesh;
+    BVH mine;
+    mine.build(today);
+    Sculptor by;
+    CHECK(by.beginStroke(today, "Sculpt"));
     glm::vec3 last(0.0f);
     bool first = true;
     for (float t = -0.3f; t <= 0.3f; t += kRadius * 0.15f) {
         RayHit hit;
-        const glm::vec3 from = side * t + eye;
+        const glm::vec3 from = side * t + eye + aside;
         if (!tree.raycast(mesh, from, look, hit)) continue;
         const glm::vec4 c = vp * glm::vec4(from + look * hit.t, 1.0f);
         DabParams p;
@@ -86,12 +89,19 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
         p.strokeDelta = first ? glm::vec3(0.0f) : p.center - last;
         last = p.center, first = false;
         by.dabRecipe(today, mine, recipe, p, Symmetry{false, false, false});
+        each(c);
+    }
+    by.endStroke();
+    std::vector<glm::vec3> way(mesh.vertexCount());
+    for (size_t i = 0; i < way.size(); ++i) way[i] = today.positions[i] - mesh.positions[i];
+    return way;
+    };
+    const std::vector<glm::vec3> theirs = todays(glm::vec3(0.0f), [&](const glm::vec4& c) {
         ScreenSculpt::Dab d;
         d.x = (c.x / c.w * 0.5f + 0.5f) * kSize, d.y = (c.y / c.w * 0.5f + 0.5f) * kSize;
         d.radius = kRadius * v.proj[1][1] * 0.5f * kSize, d.strength = strength, d.invert = invert, d.rule = rule;
         CHECK(pic.dab(d));
-    }
-    by.endStroke();
+    });
     ScreenSculpt::Scratch scratch;
     // the rule's word for how far a dab takes a point, held at every point under every dab
     size_t over = 0;
@@ -111,15 +121,36 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     CHECK(pic.beyond() == 0);
     for (size_t i = 0; i < points.size(); ++i) way[points[i]] = moves[i];
     float top = 0.0f, ours = 0.0f, apart = 0.0f;
-    for (size_t i = 0; i < way.size(); ++i) {
-        const glm::vec3 there = today.positions[i] - mesh.positions[i];
-        top = std::max(top, glm::length(there)), ours = std::max(ours, glm::length(way[i])), apart = std::max(apart, glm::distance(way[i], there));
+    for (size_t i = 0; i < way.size(); ++i)
+        top = std::max(top, glm::length(theirs[i])), ours = std::max(ours, glm::length(way[i])), apart = std::max(apart, glm::distance(way[i], theirs[i]));
+    // The floor: today's brush against itself with the pen half a picture pixel aside.
+    float floor = 0.0f;
+    const float half = 0.5f * 1.6f / float(kSize);
+    const glm::vec3 right = glm::normalize(glm::cross(look, side));
+    for (const glm::vec3& aside : {side * half, side * -half, right * half, right * -half}) {
+        const std::vector<glm::vec3> other = todays(aside, [](const glm::vec4&) {});
+        for (size_t i = 0; i < other.size(); ++i) floor = std::max(floor, glm::distance(other[i], theirs[i]));
     }
-    std::printf("  %s folds %.2f tilt %.0f I%.0f%s: today %.5f high, ours %.5f, at most %.5f apart\n", name, double(folds), double(tilt), double(strength * 100), invert ? " carve" : "",
-                double(top), double(ours), double(apart));
+    const bool red = std::abs(ours - top) >= 0.08f * top || apart >= std::max(0.15f * top, 1.25f * floor);
+    std::printf("  CELL|%s|%.2f|%.0f|%.0f|today %.5f|height %+.1f %%|apart %.1f %%|floor %.1f %%|%s\n", name, double(folds), double(tilt), double(strength * 100),
+                double(top), double((ours - top) / top * 100), double(apart / top * 100), double(floor / top * 100), red ? "RED" : "ok");
+    if (folds > 0.0f && strength == 0.5f && (std::string(name) == "Splinters" || std::string(name) == "Bolt Head")) { // the two heights, for a picture
+        constexpr int w = 240, h = 120;
+        for (const auto* field : {&theirs, static_cast<const std::vector<glm::vec3>*>(&way)}) {
+            std::vector<float> g(size_t(w * h), 0.0f);
+            for (size_t i = 0; i < field->size(); ++i) {
+                const int x = int((glm::dot(mesh.positions[i], side) + 0.5f) * w), y = int((glm::dot(mesh.positions[i], right) + 0.25f) * 2.0f * h);
+                if (x >= 0 && x < w && y >= 0 && y < h) g[size_t(y * w + x)] = glm::dot((*field)[i], n);
+            }
+            for (int y = 0; y < h; ++y) {
+                std::printf("  MAP|%s|%d|%d|", name, field == &theirs ? 0 : 1, y);
+                for (int x = 0; x < w; ++x) std::printf("%02x", std::clamp(int(128.0f + 127.0f * g[size_t(y * w + x)] / top), 0, 255));
+                std::printf("\n");
+            }
+        }
+    }
     CHECK(top > 0.0f);
-    CHECK(std::abs(ours - top) < 0.08f * top);
-    CHECK(apart < 0.15f * top);
+    CHECK(!red);
 }
 
 void cells(const char* name, float folds) {
