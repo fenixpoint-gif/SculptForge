@@ -14,7 +14,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <functional>
+#include <numeric>
 #include <string>
 
 using namespace sf;
@@ -67,6 +69,7 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     }
     const auto rule = screenRecipeRule(recipe, &shape);
     CHECK(rule != nullptr);
+    std::vector<DabParams> dabs; // today's, of the last stroke
     // Today's stroke, its pen moved by `aside`; `each` is told where on the screen every dab went.
     const auto todays = [&](const glm::vec3& aside, const std::function<void(const glm::vec4&)>& each) {
     Mesh today = mesh;
@@ -74,6 +77,7 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     mine.build(today);
     Sculptor by;
     CHECK(by.beginStroke(today, "Sculpt"));
+    dabs.clear();
     glm::vec3 last(0.0f);
     bool first = true;
     for (float t = -0.3f; t <= 0.3f; t += kRadius * 0.15f) {
@@ -89,6 +93,7 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
         p.strokeDelta = first ? glm::vec3(0.0f) : p.center - last;
         last = p.center, first = false;
         by.dabRecipe(today, mine, recipe, p, Symmetry{false, false, false});
+        dabs.push_back(p);
         each(c);
     }
     by.endStroke();
@@ -123,6 +128,49 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
     float top = 0.0f, ours = 0.0f, apart = 0.0f;
     for (size_t i = 0; i < way.size(); ++i)
         top = std::max(top, glm::length(theirs[i])), ours = std::max(ours, glm::length(way[i])), apart = std::max(apart, glm::distance(way[i], theirs[i]));
+    // (A) The rule by itself (cto): today's own dabs, one after the other on the mesh, no picture between.
+    {
+        const std::vector<DabParams> own = dabs;
+        Mesh m = mesh;
+        std::vector<uint32_t> all(m.vertexCount());
+        std::iota(all.begin(), all.end(), 0u);
+        for (const DabParams& p : own) {
+            ScreenSculpt::OnMesh d;
+            d.kernel = PlaneKernel::forDab(BrushType::Standard, p, -p.viewDir, p.center);
+            d.share = 1.0f, d.rule = rule.get(), d.up = p.alphaUp;
+            rule->onPlane(d, ScreenSculpt::Rule::Sample{all, m.positions, m.normals, {}, {}, all.size(), 1, 1});
+            for (size_t i = 0; i < m.positions.size(); ++i) {
+                ScreenSculpt::Point at;
+                at.x = m.positions[i], at.from = mesh.positions[i], at.normal = mesh.normals[i], at.index = uint32_t(i);
+                if (glm::vec3 by2; d.offset(at, by2)) m.positions[i] += by2;
+            }
+            m.recomputeAllNormals();
+        }
+        float high = 0.0f;
+        std::vector<float> off;
+        for (size_t i = 0; i < m.positions.size(); ++i) {
+            const glm::vec3 mine2 = m.positions[i] - mesh.positions[i];
+            high = std::max(high, glm::length(mine2));
+            if (glm::length(mine2) > 1e-6f || glm::length(theirs[i]) > 1e-6f) off.push_back(glm::distance(mine2, theirs[i]));
+        }
+        std::sort(off.begin(), off.end());
+        float top2 = 0.0f;
+        for (const glm::vec3& w : theirs) top2 = std::max(top2, glm::length(w));
+        const float p99 = off.empty() ? 0.0f : off[off.size() * 99 / 100], worst = off.empty() ? 0.0f : off.back();
+        const bool bad = p99 >= 0.05f * top2 || std::abs(high - top2) >= 0.02f * top2;
+        std::printf("  ALONE|%s|%.2f|%.0f|%.0f|height %+.1f %%|p99 %.1f %%|worst %.1f %%|%s\n", name, double(folds), double(tilt), double(strength * 100),
+                    double((high - top2) / top2 * 100), double(p99 / top2 * 100), double(worst / top2 * 100), bad ? "RED" : "ok");
+        CHECK(!bad);
+        // The picture's dabs beside today's: the pattern is read at the place divided by the dab's radius.
+        if (std::string(name) == "Stone Carve" && folds > 0.0f && tilt > 0.0f && strength == 0.5f) {
+            const auto ours2 = pic.onMesh(&mesh, &scratch);
+            for (size_t i = 0; i < std::min(ours2.size(), own.size()); ++i) {
+                const float ro = ours2[i].kernel.r, rt = own[i].radius;
+                std::printf("  DAB|%zu|radius %.6f ours %.6f today|centre apart %.6f|pattern shift %.3f of a feature\n", i, double(ro), double(rt),
+                            double(glm::distance(ours2[i].kernel.center, own[i].center)), double(glm::length(own[i].center) * std::abs(1.0f / ro - 1.0f / rt) / recipe.patternScale));
+            }
+        }
+    }
     // The floor: today's brush against itself with the pen half a picture pixel aside.
     float floor = 0.0f;
     const float half = 0.5f * 1.6f / float(kSize);
@@ -131,9 +179,18 @@ void compare(const char* name, float folds, float tilt, float strength, bool inv
         const std::vector<glm::vec3> other = todays(aside, [](const glm::vec4&) {});
         for (size_t i = 0; i < other.size(); ++i) floor = std::max(floor, glm::distance(other[i], theirs[i]));
     }
-    const bool red = std::abs(ours - top) >= 0.08f * top || apart >= std::max(0.15f * top, 1.25f * floor);
-    std::printf("  CELL|%s|%.2f|%.0f|%.0f|today %.5f|height %+.1f %%|apart %.1f %%|floor %.1f %%|%s\n", name, double(folds), double(tilt), double(strength * 100),
-                double(top), double((ours - top) / top * 100), double(apart / top * 100), double(floor / top * 100), red ? "RED" : "ok");
+    // (B) the pen free (cto): a floor under 30 %: apart at most 15 % or 1.25 x the floor; over it: the roughness (rms of the heights under the stroke) as today's.
+    double mine3 = 0.0, their3 = 0.0;
+    size_t under = 0;
+    for (size_t i = 0; i < way.size(); ++i)
+        if (glm::length(way[i]) > 1e-6f || glm::length(theirs[i]) > 1e-6f) {
+            const double a = glm::dot(way[i], n), b = glm::dot(theirs[i], n);
+            mine3 += a * a, their3 += b * b, ++under;
+        }
+    const double rough = under && their3 > 0.0 ? std::sqrt(mine3 / their3) : 0.0;
+    const bool red = std::abs(ours - top) >= 0.08f * top || (floor < 0.3f * top ? apart >= std::max(0.15f * top, 1.25f * floor) : std::abs(rough - 1.0) > 0.05);
+    std::printf("  CELL|%s|%.2f|%.0f|%.0f|today %.5f|height %+.1f %%|apart %.1f %%|floor %.1f %%|rough %.3f|%s\n", name, double(folds), double(tilt), double(strength * 100),
+                double(top), double((ours - top) / top * 100), double(apart / top * 100), double(floor / top * 100), rough, red ? "RED" : "ok");
     if (folds > 0.0f && strength == 0.5f && (std::string(name) == "Splinters" || std::string(name) == "Bolt Head")) { // the two heights, for a picture
         constexpr int w = 240, h = 120;
         for (const auto* field : {&theirs, static_cast<const std::vector<glm::vec3>*>(&way)}) {
