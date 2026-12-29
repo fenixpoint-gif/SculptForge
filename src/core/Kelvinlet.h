@@ -55,7 +55,7 @@ struct KelvinletSettings {
     float poisson() const;
 };
 
-enum class KelvinletKind { Grab, Twist, Scale };
+enum class KelvinletKind { Grab, Twist, Scale, Pull }; // (Pull: plain Tendril's dab, only as a list: ElasticPath)
 
 // The normalized kernel of one brush: scales e_i and weights w_i (multi-scale extrapolation).
 struct KelvinletKernel {

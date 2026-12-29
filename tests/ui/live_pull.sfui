@@ -1,0 +1,213 @@
+# Plain Tendril where it does not refine the mesh (over 6M triangles, Dynamic off; SF_TENDRIL_CARD_FROM makes a small one count): the pen's sub-steps are
+# drawn by the graphics card and laid at the lift. One cell per option the brush takes: the dabs (SF_LIVE_MOVE=0), then the list, every point against
+# the dabs'. Connected only, View falloff and Contact facing ask the surface as it stands at a dab: the card refuses them, they stay dabs.
+run ui_look look=classic layout=classic
+run new_sphere subdivisions=6
+camera 0 0
+interactive_strokes on
+env SF_TENDRIL_CARD_FROM 1
+click "Brush##palette.brush"
+click "Brush/##totray"
+wait 0.3
+action brush.tendril
+brush_size 80
+wait_idle 30
+
+# as it comes (X symmetry)
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max c0
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+shot live_pull_dragging
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+shot live_pull
+expect_value moved_max < $c0*0.02
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+
+# front faces only (not this brush's)
+action draw.front_faces
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max c1
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $c1*0.02
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.front_faces
+
+# surface distance (not this brush's)
+action draw.surface_distance
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max c2
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $c2*0.02
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.surface_distance
+
+# connected only
+action draw.connected_only
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max c3
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 0
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $c3*0.02
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.connected_only
+
+# view falloff
+action draw.view_falloff
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max c4
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 0
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $c4*0.02
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+action draw.view_falloff
+
+# a soft mask over the upper half
+run mask_rect x0=-1 y0=0.1 x1=1 y1=1
+run mask_blur
+wait_idle 30
+env SF_LIVE_MOVE 0
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved > 200
+remember moved_max c5
+snapshot
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+env SF_LIVE_MOVE 1
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+expect_value live_move_active == 1
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_max < $c5*0.02
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+run mask_clear
+
+# Undo with the pen down: the stroke under the pen is taken back, and the pen pulls nothing more.
+snapshot
+stroke 0.62 0.42 0.76 0.32 0.4 hold
+wait 0.3
+key ctrl+z
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0
+mouse_move 0.80 0.55
+wait 0.3
+release
+wait_value strokes_waiting == 0 30
+wait_idle 30
+wait 0.3
+expect_value moved_exact == 0

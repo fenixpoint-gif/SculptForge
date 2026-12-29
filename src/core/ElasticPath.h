@@ -36,6 +36,10 @@ public:
     // `size`: the brush's radius now, in the path's (a tendril under Pressure > Size, or whose tip has
     // come nearer or gone farther along the normal; 0.05..4).
     void dragTo(const glm::vec3& to, float share, float size = 1.0f);
+    // Plain Tendril where it does not refine the mesh (Sculptor::tendrilRefineMax): each of the app's sub-steps as it is, the brush's
+    // falloff `focal`. A point under it goes along by `delta` x falloff and closes in on the stroke by `pinch` of its way (Sculpt.cpp).
+    void beginPull(const glm::vec3& center, float radius, float focal);
+    void pull(const glm::vec3& from, const glm::vec3& delta, float pinch, float size);
     // Twist / Scale: this much more.
     void turnBy(float amount);
 

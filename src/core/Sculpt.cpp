@@ -745,7 +745,6 @@ constexpr float kTendrilRingEdges = 2.0f; // Tendril with Dynamic on: its horn n
 // whole mesh's adjacency).
 constexpr float kTendrilEdgeScale = 2.5f, kTendrilBrushEdge = 0.12f, kTendrilStretch = 1.4f, kTendrilReach = 0.6f;
 constexpr float kTendrilSquash = 0.45f, kTendrilRefineEvery = 0.09f;
-constexpr size_t kTendrilRefineMaxTriangles = 6000000;
 constexpr float kTendrilDepth = 0.5f;     // Tendril under View falloff: full strength to 0.75 radii of depth from the tip, none beyond 1.5
 constexpr float kRelaxLambda = 0.6f; // (the share of the way to the middle of its neighbours a dragged vertex slides, per round)
 constexpr int kRelaxRounds = 2;
@@ -1917,6 +1916,10 @@ void Sculptor::dab(Mesh& mesh, BVH& bvh, BrushType type, const DabParams& p, Sym
     }
 }
 
+bool Sculptor::pullsAsList(const Mesh& mesh) {
+    return !dyntopo.enabled && !topologyHeld_ && mesh.triangleCount() > tendrilRefineMax && laysElastic(mesh) && !coverShells(mesh);
+}
+
 // Tendril pulls the surface along its stroke: behind the tip the triangles stretch into long slivers, and ahead of it the re-centred
 // tip squeezes what it runs into (a crossing stroke's stretched slivers) until they turn over (#204: 4572 triangles folded over their
 // neighbours on the filed 1.3M-triangle session). Dynamic topology keeps such a pull sound by remeshing; on a fixed mesh the same is
@@ -1924,7 +1927,7 @@ void Sculptor::dab(Mesh& mesh, BVH& bvh, BrushType type, const DabParams& p, Sym
 // region around the tip is refined (the remesher's refine-only mode: stretched edges split, valences evened, edges the pull squashed
 // collapsed, nothing else moves or coarsens). A short pull stretches nothing that far and is left exactly as before.
 void Sculptor::refineTendril(Mesh& mesh, BVH& bvh, const DabParams& p, Symmetry sym) {
-    if (!active_ || mesh.triangleCount() > kTendrilRefineMaxTriangles || !dyntopoBlocker(mesh).empty()) return;
+    if (!active_ || mesh.triangleCount() > tendrilRefineMax || !dyntopoBlocker(mesh).empty()) return;
     if (tendrilTravel_ < kTendrilRefineEvery * p.radius) return;
     if (tendrilEdge_ <= 0.0f) tendrilEdge_ = refreshEdgeLength(mesh, bvh, p.center, p.radius);
     const float target = std::max(kTendrilEdgeScale * tendrilEdge_, kTendrilBrushEdge * p.radius);

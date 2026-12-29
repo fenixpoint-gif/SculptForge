@@ -520,6 +520,12 @@ public:
     // dab into steps. The settings are Brush > Kelvinlet's.
     KelvinletSettings kelvinlet;
     void kelvinletStep(Mesh& mesh, BVH& bvh, BrushType type, const KelvinletStep& step, Symmetry sym);
+    // Tendril with Dynamic off refines the trail of a Part up to this many triangles (refineTendril). Above it a dab only moves the
+    // points it has, each from its own place: the whole stroke can be one list (ElasticPath::beginPull), if no option of the brush
+    // asks the surface as it stands at a dab (pullsAsList; the app's own, alpha and the like, it asks itself).
+    static constexpr size_t kTendrilRefineMax = 6000000;
+    size_t tendrilRefineMax = kTendrilRefineMax; // (a test sets it low)
+    bool pullsAsList(const Mesh& mesh);
     // A whole drag of Elastic Grab / Twist / Scale in one pass, when the pen lifts (the graphics card drew it). False: not here, take the steps.
     bool laysElastic(const Mesh& mesh) const { // (whether it is here)
         return active_ && !dynTopo_.active() && !(micro_.active() && microMesh_ == &mesh) && mesh.layerTakesOffsets(layer_);

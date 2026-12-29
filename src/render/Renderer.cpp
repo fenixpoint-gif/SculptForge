@@ -107,10 +107,23 @@ void elasticMove(inout vec3 x, inout vec3 n) {
         if (held > 0.0 && copies > 1) elasticShare(i % copies, held, share, slope);
         if (share <= 0.0 && slope == vec3(0.0)) continue;
         vec4 at = texelFetch(uElastic, 3 + copies + 2 * i);
-        vec4 pull = kind == 0 ? texelFetch(uElastic, 4 + copies + 2 * i) : vec4(0.0, 0.0, 0.0, 1.0);
+        vec4 pull = kind == 0 || kind == 3 ? texelFetch(uElastic, 4 + copies + 2 * i) : vec4(0.0, 0.0, 0.0, 1.0);
         vec3 r = (x - at.xyz) * pull.w;
         float r2 = dot(r, r);
         if (r2 >= cut * cut) continue;
+        if (kind == 3) { // (a Pull: ElasticPath.cpp, line for line)
+            float d = sqrt(r2), tp = max(1.0 - d / cut, 1e-4), e = eps.x != 0.0 ? exp2(2.0 * clamp(eps.x, -1.0, 1.0)) : 1.0;
+            float s = pow(tp, e), f = s * s * (3.0 - 2.0 * s), run = length(pull.xyz);
+            vec3 dir = run > 1e-12 ? pull.xyz / run : vec3(0.0), side = at.xyz - x;
+            side -= dir * dot(side, dir);
+            vec3 go = pull.xyz * f + side * (at.w * f);
+            vec3 slopeF = d > 1e-12 ? r * (-6.0 * s * (1.0 - s) * e * s / (tp * cut * d)) : vec3(0.0);
+            mat3 P = outerProduct(pull.xyz + side * at.w, slopeF) - (mat3(1.0) - outerProduct(dir, dir)) * (at.w * f / pull.w);
+            x += go * share;
+            F += (P * F) * (share * pull.w) + outerProduct(go, slope);
+            moved = true;
+            continue;
+        }
         float len = sqrt(r2), t = clamp((len - 0.7 * cut) / (0.3 * cut), 0.0, 1.0), W = 1.0 - t * t * (3.0 - 2.0 * t);
         float dW = t > 0.0 && t < 1.0 ? -6.0 * t * (1.0 - t) / (0.3 * cut) * 0.5 / len : 0.0;
         vec3 inv = inversesqrt(vec3(r2) + e2), inv3 = inv * inv * inv, inv5 = inv3 * inv * inv, u;
@@ -6831,11 +6844,14 @@ bool Renderer::setElastic(uint32_t id, const ElasticPath& path, std::span<const 
     if (const GLint most = gl::maxTextureBufferTexels(); most < 0 || data.size() > size_t(most)) return off();
     grab_.reachElastic(slot->bounds, centers, path.span());
     // No point goes farther than this. Grab: at most each piece's pull per copy. Twist: a point stays at its distance. Scale: the flow is |amount| * distance at most.
-    for (size_t i = std::min(elasticSeen_, path.wholePieces()); i < path.wholePieces(); ++i) elasticWay_ += k.kind == KelvinletKind::Grab ? glm::length(pieces[i].delta) : std::abs(pieces[i].amount);
+    const auto goes = [&](const ElasticPiece& p) { // (a Pull's side pinch moves a point by its share of the way to the stroke, the radius at most)
+        return k.kind == KelvinletKind::Grab ? glm::length(p.delta) : k.kind == KelvinletKind::Pull ? glm::length(p.delta) + std::abs(p.amount) * path.cut() * p.size : std::abs(p.amount);
+    };
+    for (size_t i = std::min(elasticSeen_, path.wholePieces()); i < path.wholePieces(); ++i) elasticWay_ += goes(pieces[i]);
     float way = elasticWay_;
-    if (pieces.size() > path.wholePieces()) way += k.kind == KelvinletKind::Grab ? glm::length(pieces.back().delta) : std::abs(pieces.back().amount);
+    if (pieces.size() > path.wholePieces()) way += goes(pieces.back());
     way *= float(copies.size());
-    elasticMost_ = k.kind == KelvinletKind::Grab ? way * 1.001f : k.kind == KelvinletKind::Twist ? std::min(way * 1.001f, 2.0f * float(copies.size())) * path.cut() : (std::exp(std::min(way, 20.0f)) - 1.0f) * path.cut();
+    elasticMost_ = k.kind == KelvinletKind::Grab || k.kind == KelvinletKind::Pull ? way * 1.001f : k.kind == KelvinletKind::Twist ? std::min(way * 1.001f, 2.0f * float(copies.size())) * path.cut() : (std::exp(std::min(way, 20.0f)) - 1.0f) * path.cut();
     elasticSeen_ = path.wholePieces();
     if (!elasticBuffer_) {
         gl::GenBuffers(1, &elasticBuffer_);

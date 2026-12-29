@@ -24,6 +24,25 @@ void ElasticPath::begin(KelvinletKind kind, const glm::vec3& center, float radiu
     cut_ = kernel_.cutoff(1.0f, 0.04f * peak, (kind == KelvinletKind::Grab ? 1.0f : 3.0f) * radius_);
 }
 
+void ElasticPath::beginPull(const glm::vec3& center, float radius, float focal) {
+    kernel_ = KelvinletKernel{};
+    kernel_.kind = KelvinletKind::Pull;
+    kernel_.eps[0] = focal; // (all a Pull's kernel holds)
+    tendril_ = false;
+    size_ = most_ = 1.0f;
+    travel_ = since_ = rest_ = 0.0f;
+    radius_ = cut_ = std::max(radius, 1e-6f);
+    center_ = from_ = to_ = center;
+    moved_ = glm::vec3(0.0f);
+    whole_.clear();
+}
+
+void ElasticPath::pull(const glm::vec3& from, const glm::vec3& delta, float pinch, float size) {
+    size = std::clamp(size, 0.05f, 4.0f);
+    most_ = std::max(most_, size);
+    whole_.push_back({from, delta, pinch, size});
+}
+
 float ElasticPath::pieceSize(float travel) const { return tendril_ ? size_ * std::max(0.4f, 1.0f / (1.0f + travel / (4.0f * radius_ * size_))) : 1.0f; }
 
 void ElasticPath::dragTo(const glm::vec3& to, float share, float size) {
@@ -113,6 +132,22 @@ void elasticStep(const KelvinletKernel& k, float cut, const glm::vec3& axis, con
     const glm::vec3 r = (x - piece.center) * in;
     const float r2 = glm::dot(r, r);
     if (r2 >= cut * cut) return;
+    if (k.kind == KelvinletKind::Pull) { // (brushFalloff and Sculptor's Tendril case; r is in the press's brush, the move in the world)
+        const float dist = std::sqrt(r2), t = std::max(1.0f - dist / cut, 1e-4f), e = k.eps[0] != 0.0f ? std::exp2(2.0f * std::clamp(k.eps[0], -1.0f, 1.0f)) : 1.0f;
+        const float s = std::pow(t, e), f = s * s * (3.0f - 2.0f * s);
+        const float len = glm::length(piece.delta);
+        const glm::vec3 dir = len > 1e-12f ? piece.delta / len : glm::vec3(0.0f);
+        glm::vec3 side = piece.center - x;
+        side -= dir * glm::dot(side, dir);
+        if (way) {
+            const glm::vec3 slopeF = dist > 1e-12f ? r * (-6.0f * s * (1.0f - s) * e * s / (t * cut * dist)) : glm::vec3(0.0f);
+            const glm::mat3 across = glm::mat3(1.0f) - glm::outerProduct(dir, dir);
+            const glm::mat3 G = glm::outerProduct(piece.delta + side * piece.amount, slopeF) - across * (piece.amount * f * piece.size);
+            *way = *way + (G * *way) * (weight * in) + glm::outerProduct(piece.delta * f + side * (piece.amount * f), slope);
+        }
+        x += (piece.delta * f + side * (piece.amount * f)) * weight;
+        return;
+    }
     float W, dW;
     window(r2, cut, W, dW);
     glm::vec3 u(0.0f);

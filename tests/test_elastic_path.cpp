@@ -547,3 +547,97 @@ TEST(elastic_path_tendril_point_by_point_one_and_ten_strokes) {
             }
     }
 }
+
+namespace {
+
+// Plain Tendril on a mesh it does not refine: the dabs as tendrilTo places them, and the same sub-steps as pieces.
+std::vector<glm::vec3> tendrils(const Mesh& start, const std::vector<Pull>& strokes, Symmetry sym, bool card, float focal, bool masked) {
+    Document doc = makeDoc(start);
+    if (masked) {
+        doc.mesh.mask.resize(doc.mesh.vertexCount());
+        for (size_t v = 0; v < doc.mesh.mask.size(); ++v) doc.mesh.mask[v] = std::clamp(0.5f + 3.0f * doc.mesh.positions[v].y, 0.0f, 1.0f);
+    }
+    doc.sculptor.tendrilRefineMax = 0;
+    for (const Pull& s : strokes) {
+        RayHit hit;
+        CHECK(doc.bvh.raycast(doc.mesh, glm::vec3(s.at, 4.0f), kView, hit));
+        const glm::vec3 press(s.at, 4.0f - hit.t);
+        CHECK(doc.sculptor.beginStroke(doc.mesh, "Tendril"));
+        CHECK(doc.sculptor.pullsAsList(doc.mesh));
+        ElasticPath path;
+        path.beginPull(press, kRadius, focal);
+        glm::vec3 last = press;
+        for (float t : frames(0.5f, 60)) {
+            const glm::vec2 side(-s.by.y, s.by.x);
+            const glm::vec3 pen = press + glm::vec3(s.by * t + side * (s.bend * std::sin(3.1416f * t)), 0.0f);
+            const float radius = kRadius * (1.0f + (s.grow - 1.0f) * t), strength = 0.7f;
+            const glm::vec3 delta = pen - last;
+            const int steps = std::clamp(int(std::ceil(glm::length(delta) / (radius * 0.15f))), 1, 64);
+            const glm::vec3 step = delta / float(steps);
+            for (int i = 0; i < steps; ++i, last += step) {
+                if (card) {
+                    path.pull(last, step, 0.1f * strength * std::min(1.0f, glm::length(step) / (0.1f * radius)), radius / kRadius);
+                    continue;
+                }
+                DabParams p;
+                p.viewDir = kView, p.center = last, p.radius = radius, p.strength = strength, p.focal = focal, p.strokeDelta = step;
+                doc.sculptor.dab(doc.mesh, doc.bvh, BrushType::Tendril, p, sym);
+            }
+        }
+        if (card) {
+            KelvinletStep how;
+            how.center = press, how.radius = kRadius, how.viewDir = kView, how.axis = -kView;
+            CHECK(doc.sculptor.layElastic(doc.mesh, doc.bvh, path, how, sym));
+        }
+        doc.sculptor.endStroke();
+    }
+    return doc.mesh.positions;
+}
+
+} // namespace
+
+TEST(elastic_path_pull_is_the_tendrils_dabs_point_by_point) {
+    const std::vector<Pull> ten = {
+        {{0.00f, 0.00f}, {0.45f, 0.25f}, 0.0f, 1.0f},   {{-0.35f, 0.20f}, {-0.35f, 0.15f}, 0.0f, 1.0f}, {{0.10f, 0.40f}, {0.00f, 0.40f}, 0.3f, 1.0f},
+        {{0.15f, -0.35f}, {0.05f, -0.45f}, 0.0f, 1.3f}, {{0.40f, 0.05f}, {0.35f, -0.20f}, -0.3f, 1.0f}, {{-0.40f, -0.20f}, {-0.30f, -0.25f}, 0.0f, 0.6f},
+        {{0.20f, 0.15f}, {0.30f, 0.35f}, 0.0f, 1.0f},   {{-0.20f, 0.30f}, {-0.20f, 0.35f}, 0.0f, 1.0f}, {{0.30f, -0.20f}, {-0.50f, 0.10f}, 0.0f, 1.0f},
+        {{-0.10f, -0.15f}, {0.10f, 0.45f}, 0.2f, 1.0f},
+    };
+    for (float fold : {0.0f, 0.05f}) {
+        const Mesh start = sheet(fold);
+        for (int count : {1, 10})
+            for (float focal : {0.0f, 0.6f, -0.6f})
+                for (int option = 0; option < 3; ++option) { // none, X, a soft mask
+                    const std::vector<Pull> strokes(ten.begin(), ten.begin() + count);
+                    const Symmetry sym{option == 1, false, false};
+                    const std::vector<glm::vec3> dabs = tendrils(start, strokes, sym, false, focal, option == 2), list = tendrils(start, strokes, sym, true, focal, option == 2);
+                    std::vector<float> off;
+                    for (size_t v = 0; v < dabs.size(); ++v)
+                        if (dabs[v] != start.positions[v] || list[v] != start.positions[v]) off.push_back(glm::distance(dabs[v], list[v]));
+                    const Spread a = spreadOf(off);
+                    std::printf("  %-5s %2d strokes, focal %+.1f, %-6s %6zu points: list off the dabs %.1e / %.1e / %.1e radii\n", fold > 0.0f ? "folds" : "flat", count, focal,
+                                option == 0 ? "" : option == 1 ? "X" : "mask", off.size(), a.median, a.p99, a.worst);
+                    CHECK(off.size() > 500);
+                    CHECK(a.p99 < 1e-4f && a.worst < 1e-3f);
+                }
+    }
+    // The derivative a point carries: against points a hair beside it.
+    ElasticPath path;
+    path.beginPull(kPress, kRadius, 0.3f);
+    for (int i = 0; i < 12; ++i) path.pull(kPress + glm::vec3(0.06f * float(i), 0.0f, 0.0f) * kRadius, glm::vec3(0.06f * kRadius, 0.0f, 0.0f), 0.1f, 1.0f);
+    float worst = 0.0f;
+    for (int i = 0; i < 200; ++i) {
+        const float a = 0.7f * float(i), r = kRadius * (0.02f + 0.0045f * float(i));
+        const glm::vec3 at = kPress + r * glm::vec3(std::cos(a), std::sin(a), -0.3f * std::sin(0.31f * float(i)));
+        glm::mat3 way(1.0f);
+        along(path, at, &way);
+        const float h = 2e-3f * kRadius;
+        for (int c = 0; c < 3; ++c) {
+            glm::vec3 e(0.0f);
+            e[c] = h;
+            worst = std::max(worst, glm::distance((along(path, at + e) - along(path, at - e)) / (2.0f * h), way[c]) / std::max(1.0f, glm::length(way[c])));
+        }
+    }
+    std::printf("  the pull's derivative off by at most %.1e\n", worst);
+    CHECK(worst < 2e-2f);
+}

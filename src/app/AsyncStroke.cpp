@@ -879,7 +879,10 @@ bool App::liveElasticBegin() {
     const bool tendril = strokeBrush_ == BrushType::KelvinSnake; // (Elastic Tendril: a Grab whose pull goes with the tip)
     // (Surface distance: not Elastic Tendril's, whose dabs never take it. Connected only: what is joined depends on how far
     // the drag goes, for a tendril at its moving tip. The steps.)
-    const bool surface = !tendril && uiPrefs_.surfaceDistance;
+    const bool pull = strokeBrush_ == BrushType::Tendril; // (plain Tendril where it does not refine: its own dab as pieces)
+    const bool surface = !tendril && !pull && uiPrefs_.surfaceDistance;
+    if (pull && (uiPrefs_.connectedOnly || uiPrefs_.viewFalloff || uiPrefs_.contactFacing || uiPrefs_.visibleOnly || !doc_.brushAlpha.empty() || !sc.pullsAsList(mesh)))
+        return false;
     if (!liveMoveEnabled() || &displayedMesh() != &doc_.mesh || mesh.topologyDirty || !mesh.changedTriangles.empty() || (uiPrefs_.connectedOnly && !surface) || !sc.laysElastic(mesh))
         return false;
     KelvinletStep how;
@@ -887,12 +890,13 @@ bool App::liveElasticBegin() {
     how.radius = kelvinRadius_;
     how.viewDir = partCamera().forward();
     how.axis = -partCamera().forward();
-    how.frontFacesOnly = !tendril && frontFacesOnly_; // (tendrilTo's dabs don't take it)
+    how.frontFacesOnly = !tendril && !pull && frontFacesOnly_; // (tendrilTo's dabs don't take it)
     how.connectedOnly = uiPrefs_.connectedOnly;
     how.surfaceDistance = surface;
-    const KelvinletKind kind = tendril || strokeBrush_ == BrushType::KelvinGrab ? KelvinletKind::Grab : strokeBrush_ == BrushType::KelvinTwist ? KelvinletKind::Twist : KelvinletKind::Scale;
+    const KelvinletKind kind = tendril || pull || strokeBrush_ == BrushType::KelvinGrab ? KelvinletKind::Grab : strokeBrush_ == BrushType::KelvinTwist ? KelvinletKind::Twist : KelvinletKind::Scale;
     LiveMove live;
-    live.path.begin(kind, kelvinCenter_, kelvinRadius_, how.axis, sc.kelvinlet, tendril);
+    if (pull) live.path.beginPull(kelvinCenter_, kelvinRadius_, focalShift_);
+    else live.path.begin(kind, kelvinCenter_, kelvinRadius_, how.axis, sc.kelvinlet, tendril);
     live.mirrors = sc.elasticCopies(mesh, doc_.bvh, symmetry_, kelvinCenter_, kelvinRadius_);
     live.elastic = true;
     live.center = kelvinCenter_;

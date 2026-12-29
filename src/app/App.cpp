@@ -3910,6 +3910,12 @@ void App::beginStroke(float x, float y, const RayHit& pressHit) {
     if ((strokeBrush_ == BrushType::Tendril || strokeBrush_ == BrushType::KelvinSnake) && !recipe && strokeSculpt_) {
         grabLast_ = hit.position; // the pulled tip (see tendrilTo)
         if (strokeBrush_ == BrushType::KelvinSnake) tendrilCardBegin(hit);
+        else {
+            static const char* from = std::getenv("SF_TENDRIL_CARD_FROM"); // (tests: small meshes stop refining and go as the list too)
+            doc_.sculptor.tendrilRefineMax = from && *from ? size_t(std::strtoull(from, nullptr, 10)) : Sculptor::kTendrilRefineMax;
+            kelvinOnCard_ = false;
+            if (doc_.sculptor.pullsAsList(doc_.mesh)) tendrilCardBegin(hit);
+        }
         beginAlongNormal(hit, radiusPx_ * partCamera().worldPerPixel(hit.position, canvasHeight()));
         return;
     }

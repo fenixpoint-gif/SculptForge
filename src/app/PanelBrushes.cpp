@@ -209,6 +209,16 @@ void App::tendrilTo(float x, float y) {
     const glm::vec3 delta = target - grabLast_;
     const int steps = std::clamp(int(std::ceil(glm::length(delta) / (p.radius * 0.15f))), 1, 64);
     p.strokeDelta = delta / float(steps);
+    if (!snake && kelvinOnCard_) { // the same steps as pieces of the card's list (Sculptor's Tendril dab: the pull, and the pinch by Intensity)
+        const float len = glm::length(p.strokeDelta);
+        if (!(len > 0.0f)) return;
+        const float s = std::clamp(p.strength, 0.0f, 1.0f) * std::clamp(p.pressure, 0.0f, 1.0f);
+        for (int i = 0; i < steps; ++i) {
+            liveMove_.path.pull(grabLast_, p.strokeDelta, 0.1f * s * std::min(1.0f, len / (0.1f * p.radius)), p.radius / std::max(kelvinRadius_, 1e-9f));
+            grabLast_ += p.strokeDelta;
+        }
+        return;
+    }
     for (int i = 0; i < steps; ++i) {
         p.center = grabLast_;
         p.tendrilRefine = i + 1 == steps; // (one refine pass per mouse event: the sub-steps are the tip's small steps, not separate pulls)
