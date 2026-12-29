@@ -891,7 +891,7 @@ bool Sculptor::layElastic(Mesh& mesh, BVH& bvh, const ElasticPath& path, const K
     timings.kernelMs += lapMs(clock);
     ++timings.dabs;
     timings.vertices += grabVerts_.size();
-    mesh.updateNormals(grabVerts_);
+    updateStrokeNormals(mesh, grabVerts_); // (not mesh.updateNormals: an older stroke's cavity terms would go up)
     timings.normalsMs += lapMs(clock);
     bvh.refit(mesh, grabVerts_);
     timings.bvhMs += lapMs(clock);
