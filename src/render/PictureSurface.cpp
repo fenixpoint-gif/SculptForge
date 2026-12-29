@@ -217,10 +217,13 @@ void main() {
         if (far - near > uPixel * uStep) drawn = false;
     }
     gl_Position = drawn ? uSee * vec4(here.xyz, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
-    drawn = drawn && abs(gl_Position.z) <= gl_Position.w; // (the near and far planes, before the halves below squeeze past them)
-    if (!drawn) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    if (uPoints && drawn && abs(gl_Position.z) > gl_Position.w) { // (the near and far planes, before the half below squeezes a point past them)
+        drawn = false;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
     // Depth: the triangles in the near half of the range, each point alone in the far half, behind every triangle (a point is drawn at its pixel's middle, on a steep
     // side it would stand in front). Both keep their own depth, which the shadows read back (Occlusion.cpp, drawnAt()).
+    // The card still clips a triangle at the near plane by itself; what lies past the far plane the fragment shader drops.
     if (drawn) gl_Position.z = 0.5 * gl_Position.z + (uPoints ? 0.5 : -0.5) * gl_Position.w;
     gl_PointSize = 1.0;
 }
@@ -244,6 +247,7 @@ void pictureValues(ivec2 p, inout vec3 colour, inout float rough, inout float me
 )";
 
 const char* kDrawFS = R"(
+uniform bool uPoints;
 uniform sampler2D uColor;
 uniform mat3 uToView;
 uniform vec2 uProjScale;
@@ -299,6 +303,7 @@ bool between(ivec2 p, vec3 c, vec3 n, vec3 v, out vec3 mixed) {
     return true;
 }
 void main() {
+    if (!uPoints && gl_FragCoord.z > 0.5) discard; // (a triangle past the far plane: kDrawVS)
     ivec2 p = clamp(ivec2(floor(vFrom + 0.5)), ivec2(0), uRect.zw - 1);
     vec4 c = texelFetch(uColor, uRect.xy + p, 0);
     vec4 here;
