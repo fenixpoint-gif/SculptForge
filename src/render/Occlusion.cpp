@@ -233,20 +233,23 @@ const char* kMergeFS = R"(#version 330 core
 uniform sampler2D uTaken, uDrawn, uDrawnDepth, uBehind, uHeld;
 uniform int uUse, uHasBehind;
 uniform vec4 uBack;  // the projection's way back from a depth to view z: the inverse's third and fourth rows, at the middle of the view
-uniform float uAway; // view units a point must have gone in depth to count: half a pixel's width at the model
+uniform float uAway; // view units a point must have gone in depth to count: a tenth of a pixel's width at the model
 float zOf(float d) { float n = d * 2.0 - 1.0; return (uBack.x * n + uBack.y) / (uBack.z * n + uBack.w); }
 // The card's picture holds its triangles' depths in the near half of the range, its lone points' in the far half (PictureSurface.cpp).
 float drawnAt(ivec2 p) {
     float d = texelFetch(uDrawnDepth, p, 0).r;
     return d <= 0.5 ? 2.0 * d : 2.0 * d - 1.0;
 }
-// A move covers an area: every one of the 3 x 3 pixels round a moved one is drawn elsewhere than it was. What is one or two pixels wide is an edge,
-// where the view's samples and the picture's pixel middle fall on different sides.
+// A move covers an area: the pixel is drawn elsewhere than it was, and so is every one drawn of the 3 x 3 round it. What is one or two pixels wide
+// is an edge, where the view's samples and the picture's pixel middle fall on different sides. (An undrawn neighbour says nothing: beside a hole the
+// moved surface keeps its new depth.)
+bool moved(ivec2 q) { return abs(zOf(drawnAt(q)) - zOf(texelFetch(uHeld, q, 0).r)) > uAway; }
 bool area(ivec2 p) {
+    if (texelFetch(uDrawn, p, 0).a <= 0.7 || !moved(p)) return false;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
             ivec2 q = clamp(p + ivec2(x, y), ivec2(0), textureSize(uHeld, 0) - 1);
-            if (texelFetch(uDrawn, q, 0).a <= 0.7 || abs(zOf(drawnAt(q)) - zOf(texelFetch(uHeld, q, 0).r)) <= uAway) return false;
+            if (texelFetch(uDrawn, q, 0).a > 0.7 && !moved(q)) return false;
         }
     return true;
 }
@@ -577,7 +580,7 @@ GLuint OcclusionPass::relight(const OcclusionParams& p, const Moved& m, const gl
     const glm::mat4 back = glm::inverse(proj);
     const float rows[4] = {back[2][2], back[3][2], back[2][3], back[3][3]};
     gl::Uniform4fv(gl::GetUniformLocation(mergeProg_, "uBack"), 1, rows);
-    gl::Uniform1f(gl::GetUniformLocation(mergeProg_, "uAway"), 0.5f * 2.0f * (proj[3][3] > 0.5f ? 1.0f : 0.5f * p.depthRange) / (proj[1][1] * viewport.w));
+    gl::Uniform1f(gl::GetUniformLocation(mergeProg_, "uAway"), 0.1f * 2.0f * (proj[3][3] > 0.5f ? 1.0f : 0.5f * p.depthRange) / (proj[1][1] * viewport.w));
     const GLint use = gl::GetUniformLocation(mergeProg_, "uUse");
     gl::Uniform1i(use, 0);
     if (!whole_) scissorWithin();
