@@ -574,7 +574,7 @@ TEST(screen_sculpt_the_pen_touches_the_surface_the_dabs_have_left) {
 
 // Many dabs to and fro over one place: each side finds its places on the model as its own dabs have left it, by the app's own pick; only what is asked differs (MeshRay, or
 // today's mesh after every dab), and today's four times more with the pen half a pixel aside: so far it may stray itself. A dab in a wrong place shows here, and not where a quick stroke is held against a waited one: both of those ask the same ray.
-static void sixHundredDabs(const float radius, std::initializer_list<bool> ways) { // `ways`: carved?
+static void sixHundredDabs(const float radius, std::initializer_list<bool> ways, bool twiceOnly = false) { // `ways`: carved?
     const Mesh start = makePlane(800, 2.0f); // (640000 points)
     const glm::vec3 n = start.normals[0], up = std::abs(n.y) > 0.9f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0), side = glm::normalize(glm::cross(up, n));
     BVH first;
@@ -610,7 +610,9 @@ static void sixHundredDabs(const float radius, std::initializer_list<bool> ways)
             BrushType brush;
             float strength;
         };
-        const std::vector<Way> brushes = radius > 0.2f ? std::vector<Way>{{BrushType::Standard, 1.0f}}
+        const std::vector<Way> brushes = twiceOnly ? std::vector<Way>{{BrushType::Standard, 0.5f}, {BrushType::Clay, 0.5f}, {BrushType::Flatten, 0.5f}, {BrushType::Trim, 0.5f},
+                                                                      {BrushType::Crease, 0.5f}, {BrushType::SharpCrease, 0.5f}, {BrushType::Pinch, 0.5f}}
+                                       : radius > 0.2f ? std::vector<Way>{{BrushType::Standard, 1.0f}}
                                                     : std::vector<Way>{{BrushType::Standard, 0.5f}, {BrushType::Clay, 0.5f}, {BrushType::Crease, 0.5f}, {BrushType::Standard, 1.0f}};
         for (const Way& w : brushes)
             for (const bool invert : ways) {
@@ -680,8 +682,17 @@ static void sixHundredDabs(const float radius, std::initializer_list<bool> ways)
                     return out;
                 };
                 const Played ours = play(dabs.size(), start);
+                const auto bits = [](const Mesh& m) { // (printed: two builds that should lay the same mesh show the same number)
+                    uint64_t h = 1469598103934665603ull;
+                    const auto* b = reinterpret_cast<const unsigned char*>(m.positions.data());
+                    for (size_t i = 0; i < m.positions.size() * sizeof(glm::vec3); ++i) h = (h ^ b[i]) * 1099511628211ull;
+                    return static_cast<unsigned long long>(h);
+                };
+                if (twiceOnly) std::printf("  BITS brush %d once %016llx\n", int(brush), bits(ours.mesh));
                 // The same place stroked twice: the second stroke begins on the fold the first one made. (Its strength is held to today's own five.)
-                if (!invert && ((radius == 0.12f && brush == BrushType::Crease) || radius > 0.2f)) {
+                if (!invert && (twiceOnly || (radius == 0.12f && brush == BrushType::Crease) || radius > 0.2f)) {
+                    // (Where only the twice is asked: barred for the brushes that pull to a plane and for Crease, printed for the others.)
+                    const bool barred = !twiceOnly || brush == BrushType::Clay || brush == BrushType::Flatten || brush == BrushType::Trim || brush == BrushType::Crease;
                     const Played twice = play(dabs.size(), ours.mesh), theirs = todays({0.0f, 0.0f}, today.mesh);
                     float low = apart(theirs.mesh, start), top = low;
                     for (size_t a = 0; a < aside.size(); ++a) {
@@ -697,13 +708,15 @@ static void sixHundredDabs(const float radius, std::initializer_list<bool> ways)
                                 double(apart(twice.mesh, start) / radius), double(apart(theirs.mesh, start) / radius), double(low / radius), double(top / radius), turned, theirTurned, taken);
                     // (The second stroke starts on the first one's folds, which are a sheet's to the thin rule: named, not barred. The height is.)
                     const float highest = std::max(apart(theirs.mesh, start), top), lowest = std::min(apart(theirs.mesh, start), low);
-                    CHECK(apart(twice.mesh, start) >= lowest && apart(twice.mesh, start) <= highest);
+                    if (twiceOnly) std::printf("  BITS brush %d twice %016llx\n", int(brush), bits(twice.mesh));
+                    CHECK(!barred || (apart(twice.mesh, start) >= lowest && apart(twice.mesh, start) <= highest));
                     taken = 0;
                     const Played once = play(dabs.size(), start, true), again = play(dabs.size(), once.mesh, true);
                     std::printf("  TWICE asked %s, radius %.2f: ours %.3f r high after one stroke, %.3f after two; the thin rule took %zu dabs\n", brushName(brush), double(radius), double(apart(once.mesh, start) / radius),
                                 double(apart(again.mesh, start) / radius), taken);
-                    CHECK(apart(again.mesh, start) >= lowest && apart(again.mesh, start) <= highest);
+                    CHECK(!barred || (apart(again.mesh, start) >= lowest && apart(again.mesh, start) <= highest));
                 }
+                if (twiceOnly) continue;
 
                 // The places: near today's until today's own part; after that no jump that today's five don't make thereabouts.
                 size_t parted = dabs.size(), missed = 0, off = dabs.size(), jumps = 0, theirJumps = 0;
@@ -832,6 +845,7 @@ static void sixHundredDabs(const float radius, std::initializer_list<bool> ways)
 }
 
 // (One place and one way each: together they are far over a test's 20 s.)
+TEST(screen_sculpt_the_same_place_twice_is_as_high_as_todays) { sixHundredDabs(0.12f, {false}, true); }
 TEST(screen_sculpt_six_hundred_dabs_to_and_fro_are_todays) { sixHundredDabs(0.12f, {false}); }
 TEST(screen_sculpt_six_hundred_dabs_to_and_fro_are_todays_carved) { sixHundredDabs(0.12f, {true}); }
 TEST(screen_sculpt_six_hundred_dabs_to_and_fro_are_todays_small) { sixHundredDabs(0.02f, {false}); }
