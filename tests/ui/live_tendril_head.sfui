@@ -1,0 +1,29 @@
+# Elastic Tendril with a big brush on the head: the card draws the drag, the lift lays it. Looked at: no quad stands out dark after the lift.
+run ui_look look=classic layout=classic
+run new_sphere subdivisions=6
+camera 0 0
+interactive_strokes on
+run new_starter_mesh name=human-head
+camera 0 0
+wait_idle 60
+wait 0.5
+click "Brush##palette.brush"
+click "Brush/##totray"
+wait 0.3
+action brush.kelvinsnake
+brush_size 480
+wait_idle 60
+stroke 0.50 0.62 0.50 0.78 0.6 hold
+wait 0.3
+wait_value move_set_waiting == 0 30
+wait 0.2
+expect_value live_move_active == 1
+shot live_tendril_head_dragging
+release
+wait_value strokes_waiting == 0 60
+wait_idle 60
+wait 0.5
+expect_value live_move_active == 0
+shot live_tendril_head
+wait 1
+shot live_tendril_head_later
